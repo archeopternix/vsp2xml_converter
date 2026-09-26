@@ -1,0 +1,20 @@
+# Build output
+/bin/
+/dist/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Generated reports
+*.json
+*.fcpxml
+
+# Go tooling
+coverage.out
+*.test
+
+# Editor / OS
+.vscode/settings.json
+.DS_Store
+Thumbs.db
