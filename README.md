@@ -37,6 +37,14 @@ Write JSON to stdout by omitting `-o`:
 go run ./cmd/vsp2xml inspect ./Test1.VSP
 ```
 
+If the media path saved in the VSP file is unavailable, search another directory by media file name:
+
+```bash
+go run ./cmd/vsp2xml inspect ./test/Test1.VSP --media-dir /path/to/media -o Test1.json
+```
+
+The JSON keeps `originalPath` and adds `resolvedPath` when the file is found. Missing or ambiguous matches produce a warning.
+
 ## Layout
 
 ```text

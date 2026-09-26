@@ -25,6 +25,7 @@ type Project struct {
 type Media struct {
 	ID                string `json:"id"`
 	OriginalPath      string `json:"originalPath"`
+	ResolvedPath      string `json:"resolvedPath,omitempty"`
 	OriginalName      string `json:"originalName"`
 	OriginalExtension string `json:"originalExtension"`
 	HasVideo          bool   `json:"hasVideo"`

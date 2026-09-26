@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/archeopternix/vsp2xml/internal/vsp"
 )
@@ -30,14 +31,30 @@ func main() {
 func inspect(args []string) {
 	fs := flag.NewFlagSet("inspect", flag.ExitOnError)
 	out := fs.String("o", "", "write JSON to file instead of stdout")
-	fs.Usage = func() { fmt.Fprintln(os.Stderr, "usage: vsp2xml inspect input.VSP [-o report.json]") }
+	mediaDir := fs.String("media-dir", "", "search for media files under this directory")
+	fs.Usage = func() { fmt.Fprintln(os.Stderr, "usage: vsp2xml inspect input.VSP [-o report.json] [--media-dir DIR]") }
+	input := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		input, args = args[0], args[1:]
+	}
 	fs.Parse(args)
-	if fs.NArg() != 1 {
+	want := 1
+	if input != "" {
+		want = 0
+	}
+	if fs.NArg() != want {
 		fs.Usage()
 		os.Exit(2)
 	}
-	doc, err := vsp.ParseFile(fs.Arg(0))
+	if want == 1 {
+		input = fs.Arg(0)
+	}
+	doc, err := vsp.ParseFile(input)
 	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+	if err := vsp.ResolveMedia(&doc, *mediaDir); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
@@ -66,5 +83,5 @@ func inspect(args []string) {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "vsp2xml", version)
-	fmt.Fprintln(os.Stderr, "usage: vsp2xml inspect input.VSP [-o report.json]")
+	fmt.Fprintln(os.Stderr, "usage: vsp2xml inspect input.VSP [-o report.json] [--media-dir DIR]")
 }
