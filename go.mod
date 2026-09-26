@@ -1,3 +1,3 @@
-module github.com/realcore-group/vsp2xml
+module github.com/archeopternix/vsp2xml
 
 go 1.27

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/realcore-group/vsp2xml/internal/vsp"
+	"github.com/archeopternix/vsp2xml/internal/vsp"
 )
 
 const version = "0.1.0"
@@ -47,7 +47,10 @@ func inspect(args []string) {
 		enc = json.NewEncoder(os.Stdout)
 	} else {
 		file, err = os.Create(*out)
-		if err != nil { fmt.Fprintln(os.Stderr, "error:", err); os.Exit(1) }
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
 		defer file.Close()
 		enc = json.NewEncoder(file)
 	}
