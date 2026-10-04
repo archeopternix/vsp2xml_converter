@@ -14,14 +14,8 @@ import (
 
 var (
 	versionRE     = regexp.MustCompile(`V[0-9]+\.[0-9]+`)
-	timecodeRE    = regexp.MustCompile(`[0-9]{2}:[0-9]{2}:[0-9]{2}:[0-9]{2}`)
+	timecodeRE    = regexp.MustCompile(`[0-9]{2}:[0-9]{2}:[0-9]{2}[.:][0-9]{2}`)
 	projectPathRE = regexp.MustCompile(`(?i)[a-z]:\\[^\x00-\x1f\x7f-\xff]*?\.vsp\b`)
-)
-
-const (
-	sourceInOffset = 0x0af3
-	mediaLenOffset = 0x0af7
-	durationOffset = 0x0afb
 )
 
 func ParseFile(path string) (project.Document, error) {
@@ -42,164 +36,142 @@ func ParseFile(path string) (project.Document, error) {
 }
 
 func parse(path string, fileSize int64, contents []byte) (project.Document, error) {
+	if len(contents) < 0xAE3 {
+		return project.Document{}, fmt.Errorf("Contents stream is too short for VSP V25 track groups")
+	}
 	version := first(versionRE.FindString(string(contents[:min(256, len(contents))])))
 	if version == "" {
 		return project.Document{}, fmt.Errorf("VSP version not found")
 	}
-	if len(contents) <= durationOffset+3 {
-		return project.Document{}, fmt.Errorf("Contents stream is too short for VSP V25 timing fields")
-	}
-	tc := first(timecodeRE.FindString(string(contents[:min(256, len(contents))])))
+	tc := timecodeRE.FindString(string(contents[0x0A:0x15]))
 	rawFPS := binary.LittleEndian.Uint32(contents[0x45:0x49])
 	if rawFPS == 0 {
 		return project.Document{}, fmt.Errorf("invalid project frame rate in Contents header")
 	}
 	fps := project.Rational{Numerator: int64(rawFPS), Denominator: 1000}
-	records := mediaRecords(contents)
-	if len(records) == 0 {
-		return project.Document{}, fmt.Errorf("no media source record found")
-	}
-	var paths []string
-	var mediaItems []project.Media
-	for _, record := range records {
-		path := record.path
-		index := -1
-		for i := range mediaItems {
-			if strings.EqualFold(mediaItems[i].OriginalPath, path) {
-				index = i
-				break
-			}
-		}
-		if index < 0 {
-			index = len(mediaItems)
-			paths = append(paths, path)
-			mediaItems = append(mediaItems, project.Media{
-				ID: fmt.Sprintf("media-%d", index+1), OriginalPath: path,
-				OriginalName:      filepath.Base(strings.ReplaceAll(path, "\\", "/")),
-				OriginalExtension: strings.ToLower(filepath.Ext(path)),
-				HasVideo:          !audioPath(path), HasAudio: audioPath(path),
-			})
-		}
-		if audio := audioInfo(contents, record.end); audio != nil {
-			mediaItems[index].Audio = audio
-			mediaItems[index].HasAudio = true
-		}
-	}
-	sourceIn := project.Frame(read24(contents, sourceInOffset))
-	mediaLen := project.Frame(read24(contents, mediaLenOffset))
-	duration := project.Frame(read24(contents, durationOffset))
-	if mediaItems[0].HasVideo && duration <= 0 {
-		return project.Document{}, fmt.Errorf("no positive video duration found")
-	}
-	mediaID := "media-1"
-	clipID := "clip-1"
-	clip := project.Clip{
-		ID:                 clipID,
-		MediaID:            mediaID,
-		Kind:               "video",
-		TrackIndex:         1,
-		TrackName:          "Video 1",
-		SourceInFrames:     sourceIn,
-		SourceOutFrames:    sourceIn + duration,
-		DurationFrames:     duration,
-		TimelineInFrames:   0,
-		TimelineOutFrames:  duration,
-		Confidence:         "verified",
-		ParserRecordOffset: sourceInOffset,
-		RawFields: map[string]any{
-			"sourceInOffset":         fmt.Sprintf("0x%04X", sourceInOffset),
-			"mediaLengthOffset":      fmt.Sprintf("0x%04X", mediaLenOffset),
-			"durationOffset":         fmt.Sprintf("0x%04X", durationOffset),
-			"sourceInRawUInt24LE":    sourceIn,
-			"mediaLengthRawUInt24LE": mediaLen,
-			"durationRawUInt24LE":    duration,
-		},
-	}
-	if mediaItems[0].HasVideo {
-		mediaItems[0].OriginalDuration = mediaLen
-	} else {
-		duration = 0
-	}
-	durationFrames := project.Frame(tcFrames(tc, fps))
-	if durationFrames == 0 {
-		durationFrames = duration
+	records, err := mediaRecords(contents)
+	if err != nil {
+		return project.Document{}, err
 	}
 	doc := project.Document{
 		SchemaVersion: "1.0",
 		Source:        project.Source{FilePath: path, FileName: filepath.Base(path), SizeBytes: fileSize, VSPVersion: version},
-		Project:       project.Project{Name: projectName(contents, filepath.Base(path)), FrameRate: fps, DurationFrames: durationFrames, DurationTimecode: tc, Width: int(binary.LittleEndian.Uint16(contents[0x49:0x4B])), Height: int(binary.LittleEndian.Uint16(contents[0x4B:0x4D]))},
-		Media:         mediaItems,
-		Tracks:        []project.Track{},
-		Clips:         []project.Clip{},
-		Raw:           map[string]any{"contentsSizeBytes": len(contents), "mediaPaths": paths},
+		Project: project.Project{Name: projectName(contents, filepath.Base(path)), FrameRate: fps,
+			DurationFrames: project.Frame(tcFrames(tc, fps)), DurationTimecode: tc,
+			Width: int(binary.LittleEndian.Uint16(contents[0x49:])), Height: int(binary.LittleEndian.Uint16(contents[0x4B:]))},
+		Media: []project.Media{}, Tracks: []project.Track{}, Clips: []project.Clip{},
+		Raw: map[string]any{"contentsSizeBytes": len(contents)},
 	}
-	if mediaItems[0].HasVideo {
-		doc.Tracks = append(doc.Tracks, project.Track{Index: 1, Name: "Video 1", Kind: "video"})
-		doc.Clips = append(doc.Clips, clip)
-	}
-	appendAudio(&doc, contents, records)
-	if len(doc.Clips) == 0 {
-		doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_UNKNOWN_TIMELINE", Severity: "warning", Message: "media sources detected, but no supported timeline assignment found"})
-	}
-	for _, clip := range doc.Clips {
-		duration = max(duration, clip.TimelineOutFrames)
-	}
-	if tcFrames(tc, fps) == 0 {
-		doc.Project.DurationFrames = duration
-	}
-	if len(doc.Clips) > 0 && doc.Project.DurationFrames != duration {
-		doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_DURATION_MISMATCH", Severity: "warning", Message: fmt.Sprintf("header duration is %d frames, parsed clip duration is %d frames", doc.Project.DurationFrames, duration)})
-	}
-	return doc, nil
-}
-
-func appendAudio(doc *project.Document, contents []byte, records []mediaRecord) {
-	// Observed V25 audio records: type 2, audio tag 0x34, then a
-	// length-prefixed media path at +0x184. Timing fields precede the path.
-	const pathOffset = 0x184
-	trackIndex := len(doc.Tracks) + 1
+	paths := []string{}
+	mediaIndices := map[string]int{}
+	trackIndices := map[int]int{}
+	var timelineEnd project.Frame
 	for _, record := range records {
-		off := record.offset + 1 - pathOffset
-		if off < durationOffset+3 || binary.LittleEndian.Uint32(contents[off:]) != 2 || binary.LittleEndian.Uint32(contents[off+0x14:]) != 0x34 {
-			continue
+		r, e := record.start, record.end
+		kind := "video"
+		if binary.LittleEndian.Uint32(contents[r:]) == 2 {
+			kind = "audio"
 		}
-		sourceIn := project.Frame(read24(contents, off+8))
-		rawEndOrLength := project.Frame(read24(contents, off+12))
-		duration := project.Frame(read24(contents, off+16))
-		timelineIn := project.Frame(read24(contents, off+4))
-		if duration == 0 {
-			doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_UNCERTAIN_AUDIO_TIMING", Severity: "warning", Message: fmt.Sprintf("audio record at 0x%04X has no positive duration; skipped", off)})
-			continue
+		key := strings.ToLower(record.path)
+		index, found := mediaIndices[key]
+		if !found {
+			index = len(doc.Media)
+			mediaIndices[key] = index
+			paths = append(paths, record.path)
+			doc.Media = append(doc.Media, project.Media{
+				ID: fmt.Sprintf("media-%d", index+1), OriginalPath: record.path,
+				OriginalName:      filepath.Base(strings.ReplaceAll(record.path, "\\", "/")),
+				OriginalExtension: strings.ToLower(filepath.Ext(record.path)),
+			})
 		}
-		mediaID := ""
-		for i := range doc.Media {
-			if strings.EqualFold(doc.Media[i].OriginalPath, record.path) {
-				mediaID = doc.Media[i].ID
-				doc.Media[i].HasAudio = true
+		media := &doc.Media[index]
+		sourceIn := project.Frame(read24(contents, r+8))
+		mediaLen := project.Frame(read24(contents, r+12))
+		duration := project.Frame(read24(contents, r+16))
+		timelineIn := project.Frame(read24(contents, r+4))
+		if kind == "video" {
+			media.HasVideo = true
+			media.OriginalDuration = mediaLen
+			media.Video = &project.VideoInfo{
+				FrameRate:  project.Rational{Numerator: int64(binary.LittleEndian.Uint32(contents[e+0x20C:])), Denominator: 1000},
+				Width:      int(binary.LittleEndian.Uint16(contents[e+0x204:])),
+				Height:     int(binary.LittleEndian.Uint16(contents[e+0x206:])),
+				FrameCount: project.Frame(binary.LittleEndian.Uint32(contents[e+0x200:])),
+			}
+		} else {
+			media.HasAudio = true
+			if !media.HasVideo {
+				media.OriginalDuration = mediaLen
+			}
+		}
+		// Embedded audio metadata does not create a separate timeline clip.
+		if audio := audioInfo(contents, e); audio != nil {
+			media.HasAudio, media.Audio = true, audio
+		}
+		trackIndex, found := trackIndices[record.group]
+		if !found {
+			trackIndex = len(doc.Tracks) + 1
+			trackIndices[record.group] = trackIndex
+			doc.Tracks = append(doc.Tracks, project.Track{Index: trackIndex, Name: record.trackName, Kind: kind})
+		}
+		clip := project.Clip{
+			ID: fmt.Sprintf("clip-%d", len(doc.Clips)+1), MediaID: media.ID, Kind: kind,
+			TrackIndex: trackIndex, TrackName: record.trackName,
+			SourceInFrames: sourceIn, SourceOutFrames: sourceIn + duration, DurationFrames: duration,
+			TimelineInFrames: timelineIn, TimelineOutFrames: timelineIn + duration,
+			Confidence: "verified", ParserRecordOffset: int64(r),
+			RawFields: map[string]any{
+				"sourceInOffset":      fmt.Sprintf("0x%04X", r+8),
+				"mediaLengthOffset":   fmt.Sprintf("0x%04X", r+12),
+				"durationOffset":      fmt.Sprintf("0x%04X", r+16),
+				"timelineInOffset":    fmt.Sprintf("0x%04X", r+4),
+				"sourceInRawUInt24LE": sourceIn, "mediaLengthRawUInt24LE": mediaLen,
+				"durationRawUInt24LE": duration, "timelineInRawUInt24LE": timelineIn,
+				"timingRawUInt32LE": []uint32{
+					binary.LittleEndian.Uint32(contents[r+4:]), binary.LittleEndian.Uint32(contents[r+8:]),
+					binary.LittleEndian.Uint32(contents[r+12:]), binary.LittleEndian.Uint32(contents[r+16:]),
+				},
+				"trackCode": binary.LittleEndian.Uint32(contents[r+0x14:]),
+				"groupCode": record.groupCode, "groupOffset": record.groupOffset,
+				"groupClipCount": record.groupCount, "recordSizeBytes": record.recordEnd - r,
+			},
+		}
+		if kind == "video" {
+			clip.RawFields["precedingGapRawUInt32LE"] = binary.LittleEndian.Uint32(contents[r+0x166:])
+			clip.RawFields["videoDescriptorMeaning"] = "strongly_inferred"
+		} else {
+			count := int(binary.LittleEndian.Uint32(contents[e+0x3E:]))
+			positions := make([]uint32, count)
+			for j := range count {
+				positions[j] = binary.LittleEndian.Uint32(contents[e+0x46+j*0x44:])
+			}
+			clip.RawFields["audioEntryCount"], clip.RawFields["audioEntryPositionsRawUInt32LE"] = count, positions
+			// Retain the previous audio raw keys with their now established meaning.
+			clip.RawFields["rawEndOrLengthOffset"] = fmt.Sprintf("0x%04X", r+12)
+			clip.RawFields["rawEndOrLengthUInt24LE"] = mediaLen
+			clip.RawFields["endMeaning"], clip.RawFields["trackAssignment"] = "untrimmed_source_length", "record_group"
+		}
+		for _, offset := range []int{4, 8, 12, 16} {
+			if contents[r+offset+3] != 0 {
+				clip.Confidence = "candidate"
+				doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_UNKNOWN_TIMING_WIDTH", Severity: "warning",
+					Message: fmt.Sprintf("%s: nonzero upper timing byte; full timing-slot interpretation is unknown", clip.ID)})
 				break
 			}
 		}
-		if len(doc.Tracks) < trackIndex {
-			doc.Tracks = append(doc.Tracks, project.Track{Index: trackIndex, Name: "Audio 1", Kind: "audio"})
-		}
-		clipID := fmt.Sprintf("clip-%d", len(doc.Clips)+1)
-		doc.Clips = append(doc.Clips, project.Clip{
-			ID: clipID, MediaID: mediaID, Kind: "audio", TrackIndex: trackIndex, TrackName: "Audio 1",
-			SourceInFrames: sourceIn, SourceOutFrames: sourceIn + duration, DurationFrames: duration,
-			TimelineInFrames: timelineIn, TimelineOutFrames: timelineIn + duration,
-			Confidence: "candidate", ParserRecordOffset: int64(off + 8),
-			RawFields: map[string]any{
-				"sourceInOffset":       fmt.Sprintf("0x%04X", off+8),
-				"rawEndOrLengthOffset": fmt.Sprintf("0x%04X", off+12),
-				"durationOffset":       fmt.Sprintf("0x%04X", off+16),
-				"timelineInOffset":     fmt.Sprintf("0x%04X", off+4),
-				"sourceInRawUInt24LE":  sourceIn, "rawEndOrLengthUInt24LE": rawEndOrLength,
-				"durationRawUInt24LE": duration, "timelineInRawUInt24LE": timelineIn,
-				"endMeaning": "unknown", "trackAssignment": "assumed_audio_1",
-			},
-		})
-		doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_UNCERTAIN_AUDIO_TIMING", Severity: "warning", Message: fmt.Sprintf("%s: audio timing fields are candidates; end/length meaning and Audio 1 track assignment are unconfirmed", clipID)})
+		doc.Clips = append(doc.Clips, clip)
+		timelineEnd = max(timelineEnd, clip.TimelineOutFrames)
 	}
+	doc.Raw["mediaPaths"] = paths
+	doc.Raw["timelineEndFrames"] = timelineEnd
+	if tc == "" {
+		doc.Project.DurationFrames = timelineEnd
+	}
+	if len(doc.Clips) > 0 && doc.Project.DurationFrames != timelineEnd {
+		doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_DURATION_MISMATCH", Severity: "warning",
+			Message: fmt.Sprintf("header duration is %d frames, parsed clip duration is %d frames", doc.Project.DurationFrames, timelineEnd)})
+	}
+	return doc, nil
 }
 
 func read24(b []byte, off int) uint32 {
@@ -218,7 +190,7 @@ func tcFrames(tc string, fps project.Rational) int64 {
 		return 0
 	}
 	var h, m, s, f int
-	if _, err := fmt.Sscanf(tc, "%d:%d:%d:%d", &h, &m, &s, &f); err != nil {
+	if _, err := fmt.Sscanf(strings.ReplaceAll(tc, ".", ":"), "%d:%d:%d:%d", &h, &m, &s, &f); err != nil {
 		return 0
 	}
 	// Timecodes count nominal frames; XML seconds use the exact header rate.
@@ -226,55 +198,80 @@ func tcFrames(tc string, fps project.Rational) int64 {
 	return int64((h*60+m)*60+s)*nominalFPS + int64(f)
 }
 
-// The prefix locates source metadata independently of its absolute position.
+// Records are counted within 61 V25 groups, including empty track definitions.
 type mediaRecord struct {
-	path        string
-	offset, end int
+	path, trackName                           string
+	start, end, recordEnd, group, groupOffset int
+	groupCode, groupCount                     uint32
 }
 
-func mediaRecords(b []byte) []mediaRecord {
+func mediaRecords(b []byte) ([]mediaRecord, error) {
 	var records []mediaRecord
-	for pos := 0; pos < len(b); pos++ {
-		n := int(b[pos])
-		end := pos + 1 + n
-		if n < 3 || end > len(b) {
-			continue
+	t := 0xAE3
+	for group := range 61 {
+		if t+8 > len(b) {
+			return nil, fmt.Errorf("truncated track group at 0x%04X", t)
 		}
-		path := string(b[pos+1 : end])
-		if !windowsPath(path) {
-			continue
-		}
-		switch strings.ToLower(filepath.Ext(path)) {
-		case ".mp4", ".mov", ".avi", ".mxf", ".mkv":
-		default:
-			if !audioPath(path) {
-				continue
+		code, count := binary.LittleEndian.Uint32(b[t:]), binary.LittleEndian.Uint32(b[t+4:])
+		firstRecord := len(records)
+		r := t + 8
+		for range count {
+			if r+0x184 > len(b) {
+				return nil, fmt.Errorf("truncated clip record at 0x%04X", r)
 			}
+			length := int(b[r+0x183])
+			e := r + 0x184 + length
+			if e > len(b) {
+				return nil, fmt.Errorf("truncated source path at 0x%04X", r)
+			}
+			end := 0
+			switch binary.LittleEndian.Uint32(b[r:]) {
+			case 1:
+				end = e + 0x32E
+				if end > len(b) {
+					return nil, fmt.Errorf("truncated video record at 0x%04X", r)
+				}
+				if binary.LittleEndian.Uint32(b[e+0x48:]) != 2 {
+					return nil, fmt.Errorf("unsupported video record layout at 0x%04X", r)
+				}
+			case 2:
+				if e+0x42 > len(b) {
+					return nil, fmt.Errorf("truncated audio record at 0x%04X", r)
+				}
+				k := uint64(binary.LittleEndian.Uint32(b[e+0x3E:]))
+				recordEnd := uint64(e) + 0x42 + k*0x44 + 0x0D
+				if recordEnd > uint64(len(b)) {
+					return nil, fmt.Errorf("truncated audio entries at 0x%04X", r)
+				}
+				end = int(recordEnd)
+			default:
+				return nil, fmt.Errorf("unsupported clip record type at 0x%04X", r)
+			}
+			records = append(records, mediaRecord{
+				path: string(b[r+0x184 : e]), start: r, end: e, recordEnd: end,
+				group: group, groupOffset: t, groupCode: code, groupCount: count,
+			})
+			r = end
 		}
-		records = append(records, mediaRecord{path: path, offset: pos, end: end})
-		pos = end - 1
+		if r+0x22 > len(b) {
+			return nil, fmt.Errorf("truncated track footer at 0x%04X", r)
+		}
+		n := int(b[r+0x21])
+		if r+0x22+n > len(b) {
+			return nil, fmt.Errorf("truncated track name at 0x%04X", r)
+		}
+		name := decodeTrackName(b[r+0x22 : r+0x22+n])
+		for i := firstRecord; i < len(records); i++ {
+			records[i].trackName = name
+		}
+		t = r + 0x22 + n
 	}
-	return records
+	return records, nil
 }
 
-func windowsPath(path string) bool {
-	if len(path) < 3 || !((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) || path[1] != ':' || path[2] != '\\' {
-		return false
-	}
-	for i := range len(path) {
-		if path[i] < 32 || path[i] >= 127 {
-			return false
-		}
-	}
-	return true
-}
-
-func audioPath(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".mp3", ".m4a", ".aac", ".wav", ".wma", ".flac", ".ogg", ".opus":
-		return true
-	}
-	return false
+// The observed one-byte Ü is shared by Windows-1252 and ISO-8859-1.
+func decodeTrackName(b []byte) string {
+	return strings.ReplaceAll(string(b), "\xDC", "Ü")
 }
 
 func audioInfo(b []byte, end int) *project.AudioInfo {

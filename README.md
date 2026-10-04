@@ -6,13 +6,15 @@ The parser reads the OLE/CFB `Contents` stream and produces a generic JSON docum
 
 - VSP version and project duration,
 - project frame rate, picture dimensions and internal project name,
-- source media paths and available decoded audio metadata,
+- source media paths, stored video metadata and available decoded audio metadata,
 - source in, source out, and duration in frames,
 - timeline positions,
 - raw timing-field metadata,
 - parser warnings.
 
-The current parser targets the `V25.00` layout observed in the supplied Test1–Test4 projects. It includes separate audio records matching the Test4 layout, with candidate source and timeline timing, raw end/length values, and uncertainty warnings. Detected audio clips are assigned to `Audio 1`; original track assignments and audio/video links are not yet established. Media sources are detected separately from timeline clips: a source record alone does not establish a populated track, and pure audio sources do not create video clips. Unsupported timeline assignments remain unavailable or are marked as candidates. Enhanced-media replacement and additional VSP layouts are planned for later phases.
+The parser targets the `V25.00` layout documented in [VSP_Documentation.md](VSP_Documentation.md) using the 34 supplied projects. It follows the 61 stored track groups and their clip counts, including empty groups. Each counted video or audio record supplies its own source path, source range and absolute timeline position. Only occupied groups appear in JSON tracks, with their stored names and separate track indices; numeric VSP group and clip-track codes are retained in raw fields. Repeated source paths share a media entry. Empty projects have empty media, track and clip arrays.
+
+The supported cuts include multiple clips on one track, gaps, two overlay tracks, language and Music1 audio, independently moved separated audio, and removal of a middle video clip. Video record lengths depend on path length; audio record lengths also depend on their stored 68-byte entry count. Record traversal retains only the counted records. Effects, transitions, speed changes and audio/video link reconstruction remain outside the supported scope. Enhanced-media replacement and additional VSP layouts are planned for later phases.
 
 ## Requirements
 
@@ -58,9 +60,11 @@ XML preserves integer-frame edit points as rational seconds, uses resolved paths
 bin/vsp2xml ./test/Test4.VSP -o Test4.xml --strict
 ```
 
-Test4 audio currently has candidate timing and is therefore omitted in normal XML export. JSON retains the complete parser data. Export status and notes are optional model fields populated by the XML exporter; ordinary JSON inspection does not add them.
+The documented audio timing and track assignments are confirmed and are available to XML export. JSON retains the complete parser data. Export status and notes are optional model fields populated by the XML exporter; ordinary JSON inspection does not add them.
 
-Project frame rate is read exclusively from the `Contents` header as a rational value with denominator 1000 (for example, 59940/1000 fps). Header timecodes use the rounded nominal frame count. The internal `.VSP` path supplies the project name when available; `source.fileName` still identifies the input file. Audio packet rates never determine the project frame rate.
+Project frame rate is read exclusively from the `Contents` header as a rational value with denominator 1000 (for example, 59940/1000 fps). Header timecodes accept both `HH:MM:SS:FF` and `HH:MM:SS.FF` and use the rounded nominal frame count. The saved header duration is retained separately from `raw.timelineEndFrames`; discrepancies produce a warning. The internal `.VSP` path supplies the project name when available; `source.fileName` still identifies the input file. Audio packet rates never determine the project frame rate.
+
+Stored video metadata is available as optional `media.video`: `frameRate`, `width`, `height` and descriptor `frameCount`. Their source interpretation is strongly inferred in the format specification. This descriptor count remains separate from `originalDurationFrames`, which uses the clip-head length in the cut timebase. Source FPS never replaces project FPS. A universal conversion between native source counts, cut timing and header duration is unresolved; the exporter continues to use the project rate.
 
 Audio descriptors are read relative to length-prefixed ASCII Windows source paths. Plausible descriptors supply sample rate, channels, bits per sample, block alignment and decoded `pcmByteRate`. The compressed source `bitRate` remains unknown (`null` in an available audio descriptor); no bitrate is guessed or queried with ffprobe. A source can contain both video and audio.
 
@@ -72,7 +76,7 @@ The XML structure follows Apple's [FCPXML 1.7 DTD](https://developer.apple.com/l
 cmd/vsp2xml/        CLI entry point
 internal/cfb/       Minimal OLE/CFB reader
 internal/project/   Versioned generic JSON model
-internal/vsp/       VSP header, video and candidate audio parser
+internal/vsp/       VSP header, track-group and clip parser
 internal/export/    Generic JSON and FCPXML writers
 .vscode/            VS Code launch configuration
 ```

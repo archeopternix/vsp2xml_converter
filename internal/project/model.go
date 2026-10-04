@@ -32,6 +32,14 @@ type AudioInfo struct {
 	BitRate       *int64 `json:"bitRate"`
 }
 
+// VideoInfo describes stored source metadata, not the project's cut timebase.
+type VideoInfo struct {
+	FrameRate  Rational `json:"frameRate"`
+	Width      int      `json:"width"`
+	Height     int      `json:"height"`
+	FrameCount Frame    `json:"frameCount"`
+}
+
 type Media struct {
 	ID                string     `json:"id"`
 	OriginalPath      string     `json:"originalPath"`
@@ -41,6 +49,7 @@ type Media struct {
 	HasVideo          bool       `json:"hasVideo"`
 	HasAudio          bool       `json:"hasAudio"`
 	Audio             *AudioInfo `json:"audio,omitempty"`
+	Video             *VideoInfo `json:"video,omitempty"`
 	OriginalDuration  Frame      `json:"originalDurationFrames,omitempty"`
 }
 
