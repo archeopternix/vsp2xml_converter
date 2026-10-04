@@ -358,16 +358,16 @@ Die folgenden Projektdateien würden die fehlenden Strukturen des Schnittformats
 
 | Priorität | Projektkonstellationen | Zu identifizierende Felder / Beziehungen |
 |---|---|---|
-| 1 | Leeres Projekt; dieselbe Quelle nur in der Medienbibliothek; anschließend einmal auf der Timeline | Bibliotheksquelle gegenüber Clip-Verwendung; Zähler, Record-Grenzen und Verweise |
-| 1 | Ein Video ohne Trim bei Timeline-Start 0; derselbe Clip um exakt 10 Frames und um 10 Sekunden verschoben | Video-Timeline-In, Lücke vor dem Clip und mögliche Positionsduplikate |
-| 1 | Ein Video mit nur geändertem Quell-In; nur geändertem Quell-Out; anschließend beiden Änderungen bei gleicher Timeline-Position | In, Out, Dauer, Quellenlänge und Einheit der Felder |
-| 1 | Zwei gleiche Clips hintereinander; dieselben Clips mit Lücke; drei Verwendungen derselben Quelle mit unterschiedlichen Quellbereichen | Clipanzahl, Record-Verkettung, Reihenfolge, Wiederverwendung und Quellen-IDs |
-| 1 | Zwei verschiedene Quellen hintereinander; Reihenfolge vertauscht; zusätzlich eine unbenutzte Quelle in der Bibliothek | Quelle-zu-Clip-Zuordnung unabhängig von Pfad- und Bibliotheksreihenfolge |
-| 1 | Ein Audio-Clip bei Start 0; um 1 und 30 Frames verschoben; nur links getrimmt; nur rechts getrimmt | Bedeutung und Einheit von Audio `+0x04`, `+0x08`, `+0x0C`, `+0x10` |
-| 1 | Dieselbe lange Audioquelle mit verschiedenen kurzen Schnittbereichen; kurze und lange Quelle mit identischem Schnittbereich | Quellenlänge gegenüber Out-Point oder Bereichsgrenze bei Audio `+0x0C` |
-| 1 | Identischer Clip auf Hauptvideo- und Overlay-Spur; zwei gleichzeitig belegte Overlay-Spuren | Numerische Track-IDs, Spurarten, Clip-zu-Track-Verweise |
-| 1 | Derselbe Audio-Clip jeweils auf Sprachspur, Musik1 und Musik2; anschließend zwei gleichzeitig belegte Musikspuren | Belegte Audio-Spuren gegenüber Trackdefinitionen; tatsächliche Spurzuordnung |
-| 1 | Video mit eingebettetem Ton; Ton getrennt; Bild und Ton gemeinsam verschoben; nur Ton verschoben; separate Audioquelle hinzugefügt | Link-IDs, Quellenwiederverwendung, eigenständige Clip-Records und Entkopplung |
+| 1 | Leeres Projekt - Test0101 ; dieselbe Quelle nur in der Medienbibliothek - Test0102 ; anschließend einmal auf der Timeline - Test0103 | Bibliotheksquelle gegenüber Clip-Verwendung; Zähler, Record-Grenzen und Verweise |
+| 1 | Ein Video ohne Trim bei Timeline-Start 0 - Test0101; derselbe Clip um 10 Sekunden verschoben - Test0201 | Video-Timeline-In, Lücke vor dem Clip und mögliche Positionsduplikate |
+| 1 | Ein Video mit nur geändertem Quell-In - Test0301; nur geändertem Quell-Out - Test0302; anschließend beiden Änderungen bei gleicher Timeline-Position - Test0303 Test0304| In, Out, Dauer, Quellenlänge und Einheit der Felder |
+| 1 | Zwei gleiche Clips hintereinander - Test0401; dieselben Clips mit Lücke - Test0402; drei Verwendungen derselben Quelle mit unterschiedlichen Quellbereichen - Test0403 | Clipanzahl, Record-Verkettung, Reihenfolge, Wiederverwendung und Quellen-IDs |
+| 1 | Zwei verschiedene Quellen hintereinander - Test0501; Reihenfolge vertauscht - Test 0501; zusätzlich eine unbenutzte Quelle in der Bibliothek | Quelle-zu-Clip-Zuordnung unabhängig von Pfad- und Bibliotheksreihenfolge |
+| 1 | Ein Audio-Clip bei Start 0 - Audio0601; um 2 Sekunden verschoben - Audio0602; nur links getrimmt - Audio0603; nur rechts getrimmt - Audio0605| Bedeutung und Einheit von Audio `+0x04`, `+0x08`, `+0x0C`, `+0x10` |
+| 1 | Dieselbe lange Audioquelle mit verschiedenen kurzen Schnittbereichen auf 2 Spuren - Audio0701;| Quellenlänge gegenüber Out-Point oder Bereichsgrenze bei Audio `+0x0C` |
+| 1 | Identischer Clip auf Hauptvideo- und Overlay-Spur - Test0802; zwei gleichzeitig belegte Overlay-Spuren | Numerische Track-IDs, Spurarten, Clip-zu-Track-Verweise |
+| 1 | Derselbe Audio-Clip jeweils auf Sprachspur, Musik1 mit unterschiedlichen in/out schnitten - Audio0801; anschließend zwei gleichzeitig belegte Musikspuren | Belegte Audio-Spuren gegenüber Trackdefinitionen; tatsächliche Spurzuordnung |
+| 1 | Video mit eingebettetem Ton ; Ton getrennt - Test0901; Bild nicht nur Ton  verschoben - Test0902; separate Audioquelle hinzugefügt - Test0903 | Link-IDs, Quellenwiederverwendung, eigenständige Clip-Records und Entkopplung |
 | 1 | Clip mit bekannter Timeline-Grenze; Arbeitsbereich unabhängig davon geändert; Projekt gespeichert, Clip verkürzt und erneut gespeichert | Bedeutung des Kopf-Zeittexts, Projektende, Arbeitsbereich und Abweichung wie bei `Test60p` |
 | 2 | 25-, 29,970-, 30-, 50-, 59,940- und 60-fps-Projekte mit identischen nominellen Schnittpunkten; Drop-Frame-Einstellung variiert, soweit verfügbar | Frame-Dauer, nominelle Zählbasis, `:`/`.`-Schreibweise und Drop-Frame-Kennung |
 | 2 | Projekt und Quelle mit gleicher FPS; dieselbe Quelle in einem Projekt mit anderer FPS | Projektframes gegenüber Quellframes, Schnittumrechnung und gespeicherte Clip-FPS |
