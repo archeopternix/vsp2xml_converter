@@ -1,7 +1,5 @@
 package project
 
-import "encoding/json"
-
 type Frame int64
 
 type Rational struct {
@@ -20,6 +18,8 @@ type Project struct {
 	FrameRate        Rational `json:"frameRate"`
 	DurationFrames   Frame    `json:"durationFrames"`
 	DurationTimecode string   `json:"durationTimecode,omitempty"`
+	Width            int      `json:"width,omitempty"`
+	Height           int      `json:"height,omitempty"`
 }
 
 type Media struct {
@@ -53,6 +53,8 @@ type Clip struct {
 	Confidence         string         `json:"confidence"`
 	ParserRecordOffset int64          `json:"parserRecordOffset"`
 	RawFields          map[string]any `json:"rawFields,omitempty"`
+	Exported           *bool          `json:"exported,omitempty"`
+	ExportNotes        []string       `json:"exportNotes,omitempty"`
 }
 
 type Diagnostic struct {
@@ -71,8 +73,4 @@ type Document struct {
 	Raw           map[string]any `json:"raw,omitempty"`
 	Warnings      []Diagnostic `json:"warnings,omitempty"`
 	Errors        []Diagnostic `json:"errors,omitempty"`
-}
-
-func (d Document) WriteJSON(enc *json.Encoder) error {
-	return enc.Encode(d)
 }

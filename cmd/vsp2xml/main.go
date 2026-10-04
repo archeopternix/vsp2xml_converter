@@ -1,87 +1,122 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/archeopternix/vsp2xml/internal/export"
+	"github.com/archeopternix/vsp2xml/internal/project"
 	"github.com/archeopternix/vsp2xml/internal/vsp"
 )
 
 const version = "0.1.0"
 
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
-	}
-	switch os.Args[1] {
-	case "inspect":
-		inspect(os.Args[2:])
-	case "version":
+	if len(os.Args) == 2 && os.Args[1] == "version" {
 		fmt.Println(version)
-	default:
-		usage()
-		os.Exit(2)
+		return
+	}
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
 	}
 }
 
-func inspect(args []string) {
-	fs := flag.NewFlagSet("inspect", flag.ExitOnError)
-	out := fs.String("o", "", "write JSON to file instead of stdout")
+func run(args []string) error {
+	fs := flag.NewFlagSet("vsp2xml", flag.ContinueOnError)
+	out := fs.String("o", "", "export to .json, .xml or .fcpxml")
 	mediaDir := fs.String("media-dir", "", "search for media files under this directory")
-	fs.Usage = func() { fmt.Fprintln(os.Stderr, "usage: vsp2xml inspect input.VSP [-o report.json] [--media-dir DIR]") }
+	strict := fs.Bool("strict", false, "reject uncertain or unsupported XML clips")
+	fs.Usage = usage
 	input := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		input, args = args[0], args[1:]
 	}
-	fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return nil
+		}
+		return err
+	}
 	want := 1
 	if input != "" {
 		want = 0
 	}
 	if fs.NArg() != want {
 		fs.Usage()
-		os.Exit(2)
+		return fmt.Errorf("expected one input file")
 	}
 	if want == 1 {
 		input = fs.Arg(0)
 	}
-	doc, err := vsp.ParseFile(input)
+	outputExt := strings.ToLower(filepath.Ext(*out))
+	if *out != "" && outputExt != ".json" && outputExt != ".xml" && outputExt != ".fcpxml" {
+		return fmt.Errorf("unsupported output extension %q; use .json, .xml or .fcpxml", outputExt)
+	}
+	var doc project.Document
+	var err error
+	switch strings.ToLower(filepath.Ext(input)) {
+	case ".vsp":
+		doc, err = vsp.ParseFile(input)
+	case ".json":
+		var data []byte
+		data, err = os.ReadFile(input)
+		if err == nil {
+			err = json.Unmarshal(data, &doc)
+		}
+	default:
+		return fmt.Errorf("unsupported input extension; use .VSP or .json")
+	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		return err
 	}
 	if err := vsp.ResolveMedia(&doc, *mediaDir); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		return err
 	}
-	var file *os.File
-	var enc *json.Encoder
-	if *out == "" {
-		enc = json.NewEncoder(os.Stdout)
+	// Complete validation and encoding before opening the output file.
+	var data bytes.Buffer
+	if outputExt == ".xml" || outputExt == ".fcpxml" {
+		err = export.FCPXML(&data, &doc, *strict)
 	} else {
-		file, err = os.Create(*out)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "error:", err)
-			os.Exit(1)
-		}
-		defer file.Close()
-		enc = json.NewEncoder(file)
-	}
-	enc.SetIndent("", "  ")
-	if err := doc.WriteJSON(enc); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		err = export.JSON(&data, doc)
 	}
 	for _, warning := range doc.Warnings {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", warning.Code, warning.Message)
 	}
+	if err != nil {
+		return err
+	}
+	if *out == "" {
+		_, err = io.Copy(os.Stdout, &data)
+		return err
+	}
+	// Refuse to replace the input, including hard links and symlinks.
+	inputPath, err := filepath.Abs(input)
+	if err != nil {
+		return err
+	}
+	outputPath, err := filepath.Abs(*out)
+	if err != nil {
+		return err
+	}
+	inputInfo, err := os.Stat(input)
+	if err != nil {
+		return err
+	}
+	outputInfo, statErr := os.Stat(*out)
+	if inputPath == outputPath || statErr == nil && os.SameFile(inputInfo, outputInfo) {
+		return fmt.Errorf("output must differ from input")
+	}
+	return os.WriteFile(*out, data.Bytes(), 0644)
 }
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "vsp2xml", version)
-	fmt.Fprintln(os.Stderr, "usage: vsp2xml inspect input.VSP [-o report.json] [--media-dir DIR]")
+	fmt.Fprintln(os.Stderr, "usage: vsp2xml input.VSP|input.json [-o output.json|output.xml|output.fcpxml] [--media-dir DIR] [--strict]")
 }
