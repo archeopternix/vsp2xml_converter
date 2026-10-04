@@ -1,0 +1,19 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Inspect VSP",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}/cmd/vsp2xml",
+      "args": [
+        "${workspaceFolder}/test/Test4.VSP",
+        "-o",
+        "${workspaceFolder}/test/Test4.json"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    }
+  ]
+}
