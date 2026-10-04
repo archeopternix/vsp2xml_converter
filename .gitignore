@@ -8,8 +8,7 @@
 
 # Generated reports
 *.fcpxml
-Test1.json
-Test4.json
+/test/*.json
 
 # Go tooling
 coverage.out

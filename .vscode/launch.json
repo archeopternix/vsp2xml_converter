@@ -8,9 +8,9 @@
       "mode": "debug",
       "program": "${workspaceFolder}/cmd/vsp2xml",
       "args": [
-        "${workspaceFolder}/test/Test4.VSP",
+        "${workspaceFolder}/test/AudioMP3.VSP",
         "-o",
-        "${workspaceFolder}/test/Test4.json"
+        "${workspaceFolder}/test/AudioMP3.json"
       ],
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal"
