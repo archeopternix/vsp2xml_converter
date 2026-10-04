@@ -220,7 +220,11 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 		sequence.Children = append(sequence.Children, note)
 	}
 	sequence.Children = append(sequence.Children, spine)
-	p := node("project", "name", doc.Source.FileName)
+	name := doc.Project.Name
+	if name == "" {
+		name = doc.Source.FileName
+	}
+	p := node("project", "name", name)
 	p.Children = []xmlNode{sequence}
 	event := node("event", "name", "vsp2xml")
 	event.Children = []xmlNode{p}

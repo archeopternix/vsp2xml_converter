@@ -5,14 +5,14 @@ A small Go CLI for reading Corel VideoStudio 2023 `.VSP` projects and exporting 
 The parser reads the OLE/CFB `Contents` stream and produces a generic JSON document containing:
 
 - VSP version and project duration,
-- detected frame rate,
-- source media path,
+- project frame rate, picture dimensions and internal project name,
+- source media paths and available decoded audio metadata,
 - source in, source out, and duration in frames,
 - timeline positions,
 - raw timing-field metadata,
 - parser warnings.
 
-The current parser targets the `V25.00` layout observed in the supplied Test1–Test4 projects. It includes separate audio records matching the Test4 layout, with candidate source and timeline timing, raw end/length values, and uncertainty warnings. Detected audio clips are assigned to `Audio 1`; original track assignments and audio/video links are not yet established. Enhanced-media replacement and additional VSP layouts are planned for later phases.
+The current parser targets the `V25.00` layout observed in the supplied Test1–Test4 projects. It includes separate audio records matching the Test4 layout, with candidate source and timeline timing, raw end/length values, and uncertainty warnings. Detected audio clips are assigned to `Audio 1`; original track assignments and audio/video links are not yet established. Media sources are detected separately from timeline clips: a source record alone does not establish a populated track, and pure audio sources do not create video clips. Unsupported timeline assignments remain unavailable or are marked as candidates. Enhanced-media replacement and additional VSP layouts are planned for later phases.
 
 ## Requirements
 
@@ -60,7 +60,11 @@ bin/vsp2xml ./test/Test4.VSP -o Test4.xml --strict
 
 Test4 audio currently has candidate timing and is therefore omitted in normal XML export. JSON retains the complete parser data. Export status and notes are optional model fields populated by the XML exporter; ordinary JSON inspection does not add them.
 
-The XML structure follows Apple's [FCPXML 1.7 DTD](https://developer.apple.com/library/archive/documentation/Miscellaneous/Conceptual/LegacyDTDsFinalCutPro/FCPXMLDTDv1.7/FCPXMLDTDv1.7.html). Picture dimensions can be supplied as project `width` and `height` in JSON; the VSP parser does not yet extract them. Missing dimensions produce a warning, and audio channel/sample-rate metadata is not inferred. Import compatibility must be checked in the target NLE with the actual source media. Effects, transitions, and audio/video links are not reconstructed.
+Project frame rate is read exclusively from the `Contents` header as a rational value with denominator 1000 (for example, 59940/1000 fps). Header timecodes use the rounded nominal frame count. The internal `.VSP` path supplies the project name when available; `source.fileName` still identifies the input file. Audio packet rates never determine the project frame rate.
+
+Audio descriptors are read relative to length-prefixed ASCII Windows source paths. Plausible descriptors supply sample rate, channels, bits per sample, block alignment and decoded `pcmByteRate`. The compressed source `bitRate` remains unknown (`null` in an available audio descriptor); no bitrate is guessed or queried with ffprobe. A source can contain both video and audio.
+
+The XML structure follows Apple's [FCPXML 1.7 DTD](https://developer.apple.com/library/archive/documentation/Miscellaneous/Conceptual/LegacyDTDsFinalCutPro/FCPXMLDTDv1.7/FCPXMLDTDv1.7.html). Picture dimensions are read from the VSP header and can also be supplied as project `width` and `height` in JSON. Missing dimensions produce a warning. Audio descriptors are retained in JSON; the XML exporter does not add their channel/sample-rate attributes. Import compatibility must be checked in the target NLE with the actual source media. Effects, transitions, and audio/video links are not reconstructed.
 
 ## Layout
 
@@ -73,7 +77,7 @@ internal/export/    Generic JSON and FCPXML writers
 .vscode/            VS Code launch configuration
 ```
 
-There is intentionally no test package or fixture package in this phase. The supplied VSP files can be used as manual inspection fixtures.
+The supplied VSP files are used for manual inspection. No automated test cases are included.
 
 ## License
 

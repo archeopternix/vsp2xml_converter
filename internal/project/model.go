@@ -15,6 +15,7 @@ type Source struct {
 }
 
 type Project struct {
+	Name             string   `json:"name,omitempty"`
 	FrameRate        Rational `json:"frameRate"`
 	DurationFrames   Frame    `json:"durationFrames"`
 	DurationTimecode string   `json:"durationTimecode,omitempty"`
@@ -22,15 +23,25 @@ type Project struct {
 	Height           int      `json:"height,omitempty"`
 }
 
+type AudioInfo struct {
+	SampleRate    int    `json:"sampleRate"`
+	Channels      int    `json:"channels"`
+	BitsPerSample int    `json:"bitsPerSample"`
+	PCMByteRate   int    `json:"pcmByteRate"`
+	BlockAlign    int    `json:"blockAlign"`
+	BitRate       *int64 `json:"bitRate"`
+}
+
 type Media struct {
-	ID                string `json:"id"`
-	OriginalPath      string `json:"originalPath"`
-	ResolvedPath      string `json:"resolvedPath,omitempty"`
-	OriginalName      string `json:"originalName"`
-	OriginalExtension string `json:"originalExtension"`
-	HasVideo          bool   `json:"hasVideo"`
-	HasAudio          bool   `json:"hasAudio"`
-	OriginalDuration  Frame  `json:"originalDurationFrames,omitempty"`
+	ID                string     `json:"id"`
+	OriginalPath      string     `json:"originalPath"`
+	ResolvedPath      string     `json:"resolvedPath,omitempty"`
+	OriginalName      string     `json:"originalName"`
+	OriginalExtension string     `json:"originalExtension"`
+	HasVideo          bool       `json:"hasVideo"`
+	HasAudio          bool       `json:"hasAudio"`
+	Audio             *AudioInfo `json:"audio,omitempty"`
+	OriginalDuration  Frame      `json:"originalDurationFrames,omitempty"`
 }
 
 type Track struct {
