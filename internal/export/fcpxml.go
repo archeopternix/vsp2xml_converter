@@ -98,8 +98,8 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 	accepted := map[string]bool{}
 	notes := map[string]string{}
 	for _, c := range clips {
-		if c.Kind == "audio" {
-			notes[c.ID] = "audio-only clips are omitted from video-only XML export"
+		if c.Kind == "audio" && (c.DerivedFromClipID != "" || media[c.MediaID].HasVideo) {
+			notes[c.ID] = "separate camera-audio clips are omitted; video source audio is already included"
 			continue
 		}
 		if c.ID == "" || ids[c.ID] {
@@ -111,7 +111,7 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 		switch {
 		case !exists:
 			reason = "media reference is missing"
-		case c.Kind != "video":
+		case c.Kind != "video" && c.Kind != "audio":
 			reason = "unsupported clip kind"
 		case tracks[c.TrackIndex].Kind != c.Kind:
 			reason = "track reference or kind is invalid"
@@ -121,7 +121,7 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 			reason = "clip timing is inconsistent with its duration or project bounds"
 		case m.OriginalDuration > 0 && c.Frames.SourceOut > m.OriginalDuration:
 			reason = "source range exceeds media duration"
-		case !m.HasVideo:
+		case c.Kind == "video" && !m.HasVideo || c.Kind == "audio" && !m.HasAudio:
 			reason = "media does not contain the required stream"
 		case c.Confidence != "verified":
 			reason = "clip timing or track assignment is unconfirmed"
@@ -138,6 +138,16 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 		}
 		accepted[c.ID] = true
 		ends[c.TrackIndex] = c.Frames.TimelineOut
+	}
+	audioLane := -2
+	for _, index := range trackIndices {
+		for _, c := range clips {
+			if accepted[c.ID] && c.Kind == "audio" && c.TrackIndex == index {
+				connectedLanes[index] = audioLane
+				audioLane--
+				break
+			}
+		}
 	}
 	resources := node("resources")
 	format := node("format", "id", "r1", "frameDuration", time(1))
@@ -217,7 +227,19 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 		for i, frames := range spineFrames {
 			if c.Frames.TimelineIn >= frames.TimelineIn && c.Frames.TimelineIn < frames.TimelineOut {
 				// Connected offsets use the parent's source time, including its trim.
-				child := clipNode(c, frames.SourceIn+(c.Frames.TimelineIn-frames.TimelineIn))
+				offset := frames.SourceIn + (c.Frames.TimelineIn - frames.TimelineIn)
+				var child xmlNode
+				if c.Kind == "audio" {
+					// A connected storyline gives the soundtrack its own clip container.
+					child = node("spine", "name", c.TrackName, "offset", time(offset))
+					music := node("clip", "name", media[c.MediaID].OriginalName,
+						"offset", "0s", "start", time(c.Frames.SourceIn), "duration", time(c.Frames.Duration))
+					music.Children = append(music.Children, node("audio", "ref", refs[c.MediaID], "role", "music",
+						"offset", time(c.Frames.SourceIn), "start", time(c.Frames.SourceIn), "duration", time(c.Frames.Duration)))
+					child.Children = append(child.Children, music)
+				} else {
+					child = clipNode(c, offset)
+				}
 				child.Attrs = append(child.Attrs, node("clip", "lane", fmt.Sprint(connectedLanes[c.TrackIndex])).Attrs...)
 				spine.Children[i].Children = append(spine.Children[i].Children, child)
 				break
