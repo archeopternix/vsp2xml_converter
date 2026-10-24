@@ -29,7 +29,6 @@ func node(name string, attrs ...string) xmlNode {
 }
 
 func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
-	doc.SeparateCameraAudio()
 	fps := doc.Project.FrameRate
 	if doc.SchemaVersion != "1.0" {
 		return fmt.Errorf("unsupported JSON schema version %q", doc.SchemaVersion)
@@ -59,32 +58,15 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 		trackIndices = append(trackIndices, index)
 	}
 	slices.Sort(trackIndices)
-	// Camera audio precedes soundtrack audio; video lanes are above the spine.
+	primaryTrack := 0
 	connectedLanes := map[int]int{}
-	cameraTracks := map[int]bool{}
-	separated := map[string]bool{}
-	muted := map[string]bool{}
-	for _, c := range doc.Clips {
-		muted[c.ID] = c.AudioEnabled != nil && !*c.AudioEnabled
-		if c.DerivedFromClipID != "" {
-			cameraTracks[c.TrackIndex] = true
-			separated[c.DerivedFromClipID] = true
-		}
-	}
-	videoLane, audioLane := 0, 0
 	for _, index := range trackIndices {
 		if tracks[index].Kind == "video" {
-			videoLane++
-			connectedLanes[index] = videoLane
-		} else if cameraTracks[index] {
-			audioLane--
-			connectedLanes[index] = audioLane
-		}
-	}
-	for _, index := range trackIndices {
-		if tracks[index].Kind == "audio" && !cameraTracks[index] {
-			audioLane--
-			connectedLanes[index] = audioLane
+			if primaryTrack == 0 {
+				primaryTrack = index
+				continue
+			}
+			connectedLanes[index] = len(connectedLanes) + 1
 		}
 	}
 	media := map[string]project.Media{}
@@ -116,6 +98,10 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 	accepted := map[string]bool{}
 	notes := map[string]string{}
 	for _, c := range clips {
+		if c.Kind == "audio" {
+			notes[c.ID] = "audio-only clips are omitted from video-only XML export"
+			continue
+		}
 		if c.ID == "" || ids[c.ID] {
 			return fmt.Errorf("empty or duplicate clip ID %q", c.ID)
 		}
@@ -125,7 +111,7 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 		switch {
 		case !exists:
 			reason = "media reference is missing"
-		case c.Kind != "video" && c.Kind != "audio":
+		case c.Kind != "video":
 			reason = "unsupported clip kind"
 		case tracks[c.TrackIndex].Kind != c.Kind:
 			reason = "track reference or kind is invalid"
@@ -135,7 +121,7 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 			reason = "clip timing is inconsistent with its duration or project bounds"
 		case m.OriginalDuration > 0 && c.Frames.SourceOut > m.OriginalDuration:
 			reason = "source range exceeds media duration"
-		case c.Kind == "video" && !m.HasVideo || c.Kind == "audio" && !m.HasAudio:
+		case !m.HasVideo:
 			reason = "media does not contain the required stream"
 		case c.Confidence != "verified":
 			reason = "clip timing or track assignment is unconfirmed"
@@ -192,55 +178,45 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 		}
 		resources.Children = append(resources.Children, asset)
 	}
-	clipNode := func(c project.Clip, offset project.Frame, lane int) xmlNode {
-		m := media[c.MediaID]
-		tag := "asset-clip"
-		// A detached clip referencing audiovisual media must select audio only.
-		if c.Kind == "audio" && m.HasVideo {
-			tag = "audio"
-		}
-		n := node(tag, "name", m.OriginalName, "ref", refs[c.MediaID], "offset", time(offset), "start", time(c.Frames.SourceIn), "duration", time(c.Frames.Duration))
-		if c.Kind == "video" {
-			n.Attrs = append(n.Attrs, node(tag, "format", "r1").Attrs...)
-			if separated[c.ID] || c.AudioEnabled != nil && !*c.AudioEnabled {
-				n.Attrs = append(n.Attrs, node(tag, "srcEnable", "video").Attrs...)
-				if m.Audio != nil && m.Audio.Channels > 0 && m.Audio.Channels <= 8 {
-					channels := make([]string, m.Audio.Channels)
-					for i := range channels {
-						channels[i] = fmt.Sprint(i + 1)
-					}
-					n.Children = append(n.Children, node("audio-channel-source", "srcCh", strings.Join(channels, ","), "enabled", "0"))
-				}
-			}
-		}
-		if c.Kind == "audio" {
-			role := c.AudioRole
-			if role == "" {
-				role = "dialogue"
-			}
-			roleAttr := "audioRole"
-			if tag == "audio" {
-				roleAttr = "role"
-			}
-			n.Attrs = append(n.Attrs, node(tag, roleAttr, role).Attrs...)
-			if muted[c.ID] || muted[c.DerivedFromClipID] {
-				n.Attrs = append(n.Attrs, node("asset-clip", "enabled", "0").Attrs...)
-			}
-		}
-		if lane != 0 {
-			n.Attrs = append(n.Attrs, node("asset-clip", "lane", fmt.Sprint(lane)).Attrs...)
-		}
-		return n
-	}
-	// A sequence-length gap anchors all tracks independently of individual edits.
-	anchor := node("gap", "name", "Timeline", "offset", "0s", "start", "0s", "duration", time(doc.Project.DurationFrames))
-	for _, c := range clips {
-		if accepted[c.ID] {
-			anchor.Children = append(anchor.Children, clipNode(c, c.Frames.TimelineIn, connectedLanes[c.TrackIndex]))
-		}
+	clipNode := func(c project.Clip, offset project.Frame) xmlNode {
+		return node("asset-clip",
+			"name", media[c.MediaID].OriginalName, "ref", refs[c.MediaID], "format", "r1",
+			"offset", time(offset), "start", time(c.Frames.SourceIn), "duration", time(c.Frames.Duration))
 	}
 	spine := node("spine")
-	spine.Children = append(spine.Children, anchor)
+	spineFrames := []project.Frames{}
+	cursor := project.Frame(0)
+	appendGap := func(end project.Frame) {
+		if end > cursor {
+			spine.Children = append(spine.Children, node("gap", "name", "Gap", "offset", time(cursor), "start", "0s", "duration", time(end-cursor)))
+			spineFrames = append(spineFrames, project.Frames{TimelineIn: cursor, TimelineOut: end})
+			cursor = end
+		}
+	}
+	for _, c := range clips {
+		if !accepted[c.ID] || c.TrackIndex != primaryTrack {
+			continue
+		}
+		appendGap(c.Frames.TimelineIn)
+		spine.Children = append(spine.Children, clipNode(c, c.Frames.TimelineIn))
+		spineFrames = append(spineFrames, c.Frames)
+		cursor = c.Frames.TimelineOut
+	}
+	appendGap(doc.Project.DurationFrames)
+	for _, c := range clips {
+		if !accepted[c.ID] || c.TrackIndex == primaryTrack {
+			continue
+		}
+		for i, frames := range spineFrames {
+			if c.Frames.TimelineIn >= frames.TimelineIn && c.Frames.TimelineIn < frames.TimelineOut {
+				// Connected offsets use the parent's source time, including its trim.
+				child := clipNode(c, frames.SourceIn+(c.Frames.TimelineIn-frames.TimelineIn))
+				child.Attrs = append(child.Attrs, node("asset-clip", "lane", fmt.Sprint(connectedLanes[c.TrackIndex])).Attrs...)
+				spine.Children[i].Children = append(spine.Children[i].Children, child)
+				break
+			}
+		}
+	}
 	sequence := node("sequence", "format", "r1", "duration", time(doc.Project.DurationFrames), "tcStart", "0s", "tcFormat", "NDF")
 	if len(doc.Warnings) > 0 {
 		note := node("note")
