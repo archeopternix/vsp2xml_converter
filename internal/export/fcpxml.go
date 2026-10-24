@@ -179,9 +179,16 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 		resources.Children = append(resources.Children, asset)
 	}
 	clipNode := func(c project.Clip, offset project.Frame) xmlNode {
-		return node("asset-clip",
-			"name", media[c.MediaID].OriginalName, "ref", refs[c.MediaID], "format", "r1",
+		clip := node("clip", "name", media[c.MediaID].OriginalName, "format", "r1",
 			"offset", time(offset), "start", time(c.Frames.SourceIn), "duration", time(c.Frames.Duration))
+		// Reference video and audio separately so audio is included exactly once.
+		clip.Children = append(clip.Children, node("video", "ref", refs[c.MediaID],
+			"offset", time(c.Frames.SourceIn), "start", time(c.Frames.SourceIn), "duration", time(c.Frames.Duration)))
+		if media[c.MediaID].HasAudio {
+			clip.Children = append(clip.Children, node("audio", "ref", refs[c.MediaID], "lane", "-1",
+				"offset", time(c.Frames.SourceIn), "start", time(c.Frames.SourceIn), "duration", time(c.Frames.Duration)))
+		}
+		return clip
 	}
 	spine := node("spine")
 	spineFrames := []project.Frames{}
@@ -211,7 +218,7 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 			if c.Frames.TimelineIn >= frames.TimelineIn && c.Frames.TimelineIn < frames.TimelineOut {
 				// Connected offsets use the parent's source time, including its trim.
 				child := clipNode(c, frames.SourceIn+(c.Frames.TimelineIn-frames.TimelineIn))
-				child.Attrs = append(child.Attrs, node("asset-clip", "lane", fmt.Sprint(connectedLanes[c.TrackIndex])).Attrs...)
+				child.Attrs = append(child.Attrs, node("clip", "lane", fmt.Sprint(connectedLanes[c.TrackIndex])).Attrs...)
 				spine.Children[i].Children = append(spine.Children[i].Children, child)
 				break
 			}
