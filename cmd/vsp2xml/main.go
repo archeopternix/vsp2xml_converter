@@ -30,7 +30,7 @@ func main() {
 
 func run(args []string) error {
 	fs := flag.NewFlagSet("vsp2xml", flag.ContinueOnError)
-	out := fs.String("o", "", "export to .json, .xml or .fcpxml")
+	out := fs.String("o", "", "output filename or json/fcpxml shorthand; writes beside input")
 	mediaDir := fs.String("media-dir", "", "search for media files under this directory")
 	strict := fs.Bool("strict", false, "reject uncertain or unsupported XML clips")
 	fs.Usage = usage
@@ -55,8 +55,18 @@ func run(args []string) error {
 	if want == 1 {
 		input = fs.Arg(0)
 	}
-	outputExt := strings.ToLower(filepath.Ext(*out))
-	if *out != "" && outputExt != ".json" && outputExt != ".xml" && outputExt != ".fcpxml" {
+	output := ""
+	if *out != "" {
+		name := filepath.Base(*out)
+		switch strings.ToLower(*out) {
+		case "json", "fcpxml":
+			base := filepath.Base(input)
+			name = strings.TrimSuffix(base, filepath.Ext(base)) + "." + strings.ToLower(*out)
+		}
+		output = filepath.Join(filepath.Dir(input), name)
+	}
+	outputExt := strings.ToLower(filepath.Ext(output))
+	if output != "" && outputExt != ".json" && outputExt != ".xml" && outputExt != ".fcpxml" {
 		return fmt.Errorf("unsupported output extension %q; use .json, .xml or .fcpxml", outputExt)
 	}
 	var doc project.Document
@@ -76,6 +86,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	doc.SeparateCameraAudio()
 	if err := vsp.ResolveMedia(&doc, *mediaDir); err != nil {
 		return err
 	}
@@ -92,7 +103,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *out == "" {
+	if output == "" {
 		_, err = io.Copy(os.Stdout, &data)
 		return err
 	}
@@ -101,7 +112,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	outputPath, err := filepath.Abs(*out)
+	outputPath, err := filepath.Abs(output)
 	if err != nil {
 		return err
 	}
@@ -109,14 +120,16 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	outputInfo, statErr := os.Stat(*out)
+	outputInfo, statErr := os.Stat(output)
 	if inputPath == outputPath || statErr == nil && os.SameFile(inputInfo, outputInfo) {
 		return fmt.Errorf("output must differ from input")
 	}
-	return os.WriteFile(*out, data.Bytes(), 0644)
+	return os.WriteFile(output, data.Bytes(), 0644)
 }
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "vsp2xml", version)
-	fmt.Fprintln(os.Stderr, "usage: vsp2xml input.VSP|input.json [-o output.json|output.xml|output.fcpxml] [--media-dir DIR] [--strict]")
+	fmt.Fprintln(os.Stderr, "usage: vsp2xml input.VSP|input.json [-o json|fcpxml|output.json|output.xml|output.fcpxml] [--media-dir DIR] [--strict]")
+	fmt.Fprintln(os.Stderr, "Output files are written beside the input; output path directories are ignored.")
+	fmt.Fprintln(os.Stderr, "Without -o, print JSON analysis to stdout.")
 }

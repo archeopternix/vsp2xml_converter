@@ -8,9 +8,9 @@
       "mode": "debug",
       "program": "${workspaceFolder}/cmd/vsp2xml",
       "args": [
-        "${workspaceFolder}/test/AudioMP3.VSP",
+        "${workspaceFolder}/test/2022 Ostern Ingolstadt.VSP",
         "-o",
-        "${workspaceFolder}/test/AudioMP3.json"
+        "FCPXML"
       ],
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal"

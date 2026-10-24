@@ -1,6 +1,7 @@
 package vsp
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -49,7 +50,7 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 		return project.Document{}, fmt.Errorf("invalid project frame rate in Contents header")
 	}
 	fps := project.Rational{Numerator: int64(rawFPS), Denominator: 1000}
-	records, err := mediaRecords(contents)
+	records, unsupported, err := mediaRecords(contents)
 	if err != nil {
 		return project.Document{}, err
 	}
@@ -62,12 +63,23 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 		Media: []project.Media{}, Tracks: []project.Track{}, Clips: []project.Clip{},
 		Raw: map[string]any{"contentsSizeBytes": len(contents)},
 	}
+	if len(unsupported) != 0 {
+		doc.Raw["unsupportedTrackGroups"] = unsupported
+		for _, group := range unsupported {
+			doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_UNSUPPORTED_TRACK_GROUP", Severity: "warning",
+				Message: fmt.Sprintf("track %q at 0x%04X: %d title clip(s) retained as raw data; omitted from XML", group.Name, group.Offset, group.ClipCount)})
+		}
+	}
 	paths := []string{}
 	mediaIndices := map[string]int{}
 	trackIndices := map[int]int{}
 	var timelineEnd project.Frame
 	for _, record := range records {
 		r, e := record.start, record.end
+		if record.prefixExtra != 0 {
+			doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_UNEXPORTED_EFFECT", Severity: "warning",
+				Message: fmt.Sprintf("video record at 0x%04X: DeShAkE effect retained as raw data; effect omitted from XML", r)})
+		}
 		kind := "video"
 		if binary.LittleEndian.Uint32(contents[r:]) == 2 {
 			kind = "audio"
@@ -105,7 +117,7 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 			}
 		}
 		// Embedded audio metadata does not create a separate timeline clip.
-		if audio := audioInfo(contents, e); audio != nil {
+		if audio := audioInfo(contents, e, kind); audio != nil {
 			media.HasAudio, media.Audio = true, audio
 		}
 		trackIndex, found := trackIndices[record.group]
@@ -117,8 +129,10 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 		clip := project.Clip{
 			ID: fmt.Sprintf("clip-%d", len(doc.Clips)+1), MediaID: media.ID, Kind: kind,
 			TrackIndex: trackIndex, TrackName: record.trackName,
-			SourceInFrames: sourceIn, SourceOutFrames: sourceIn + duration, DurationFrames: duration,
-			TimelineInFrames: timelineIn, TimelineOutFrames: timelineIn + duration,
+			Frames: project.Frames{
+				Duration: duration, SourceIn: sourceIn, SourceOut: sourceIn + duration,
+				TimelineIn: timelineIn, TimelineOut: timelineIn + duration,
+			},
 			Confidence: "verified", ParserRecordOffset: int64(r),
 			RawFields: map[string]any{
 				"sourceInOffset":      fmt.Sprintf("0x%04X", r+8),
@@ -137,9 +151,20 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 			},
 		}
 		if kind == "video" {
-			clip.RawFields["precedingGapRawUInt32LE"] = binary.LittleEndian.Uint32(contents[r+0x166:])
+			clip.RawFields["videoModeRawUInt32LE"] = binary.LittleEndian.Uint32(contents[r+0x74:])
+			clip.RawFields["videoAudioDescriptorMeaning"] = "strongly_inferred"
+			clip.RawFields["precedingGapRawUInt32LE"] = binary.LittleEndian.Uint32(contents[r+0x166+record.prefixExtra:])
 			clip.RawFields["videoDescriptorMeaning"] = "strongly_inferred"
+			if record.prefixExtra != 0 {
+				clip.RawFields["sourcePathLengthOffset"] = fmt.Sprintf("0x%04X", record.pathOffset)
+				clip.RawFields["extraPrefixBytes"] = record.prefixExtra
+				clip.RawFields["effectPrefixRaw"] = contents[r : record.pathOffset+1]
+			}
 		} else {
+			clip.AudioRole = "dialogue"
+			if record.group >= 53 {
+				clip.AudioRole = "music"
+			}
 			count := int(binary.LittleEndian.Uint32(contents[e+0x3E:]))
 			positions := make([]uint32, count)
 			for j := range count {
@@ -160,7 +185,31 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 			}
 		}
 		doc.Clips = append(doc.Clips, clip)
-		timelineEnd = max(timelineEnd, clip.TimelineOutFrames)
+		timelineEnd = max(timelineEnd, clip.Frames.TimelineOut)
+	}
+	for i := range doc.Clips {
+		video := &doc.Clips[i]
+		if video.Kind != "video" || video.RawFields["videoModeRawUInt32LE"] != uint32(9) {
+			continue
+		}
+		// Mode 9 also occurs on overlays. Infer separation only with a unique
+		// video and audio pair sharing the same media and source range.
+		videos, audios := 0, 0
+		for _, clip := range doc.Clips {
+			if clip.MediaID != video.MediaID || clip.Frames.SourceIn != video.Frames.SourceIn || clip.Frames.SourceOut != video.Frames.SourceOut {
+				continue
+			}
+			if clip.Kind == "video" {
+				videos++
+			} else if clip.Kind == "audio" {
+				audios++
+			}
+		}
+		if videos == 1 && audios == 1 {
+			enabled := false
+			video.AudioEnabled = &enabled
+			video.RawFields["audioSeparationMeaning"] = "strongly_inferred"
+		}
 	}
 	doc.Raw["mediaPaths"] = paths
 	doc.Raw["timelineEndFrames"] = timelineEnd
@@ -171,6 +220,7 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 		doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_DURATION_MISMATCH", Severity: "warning",
 			Message: fmt.Sprintf("header duration is %d frames, parsed clip duration is %d frames", doc.Project.DurationFrames, timelineEnd)})
 	}
+	doc.SeparateCameraAudio()
 	return doc, nil
 }
 
@@ -202,63 +252,117 @@ func tcFrames(tc string, fps project.Rational) int64 {
 type mediaRecord struct {
 	path, trackName                           string
 	start, end, recordEnd, group, groupOffset int
+	pathOffset, prefixExtra                   int
 	groupCode, groupCount                     uint32
 }
 
-func mediaRecords(b []byte) ([]mediaRecord, error) {
+type unsupportedTrackGroup struct {
+	Index     int    `json:"index"`
+	Code      uint32 `json:"code"`
+	ClipCount uint32 `json:"clipCount"`
+	Name      string `json:"name"`
+	Offset    int    `json:"offset"`
+	// Opaque bytes are base64 encoded by the JSON encoder.
+	Data []byte `json:"data"`
+}
+
+func mediaRecords(b []byte) ([]mediaRecord, []unsupportedTrackGroup, error) {
 	var records []mediaRecord
+	var unsupported []unsupportedTrackGroup
 	t := 0xAE3
 	for group := range 61 {
 		if t+8 > len(b) {
-			return nil, fmt.Errorf("truncated track group at 0x%04X", t)
+			return nil, nil, fmt.Errorf("truncated track group at 0x%04X", t)
 		}
 		code, count := binary.LittleEndian.Uint32(b[t:]), binary.LittleEndian.Uint32(b[t+4:])
+		expectedCode := uint32(group)
+		if group >= 50 {
+			expectedCode = uint32(group - 43)
+		}
+		if code != expectedCode {
+			return nil, nil, fmt.Errorf("unsupported track group code %d at 0x%04X; expected %d", code, t, expectedCode)
+		}
 		firstRecord := len(records)
 		r := t + 8
+		// Title payloads have no supported media-record layout. Preserve a whole
+		// group only when its footer and the following group are unambiguous.
+		if (group == 50 || group == 51) && count != 0 {
+			footer, name, err := titleGroupFooter(b, r, code+1)
+			if err != nil {
+				return nil, nil, err
+			}
+			unsupported = append(unsupported, unsupportedTrackGroup{
+				Index: group, Code: code, ClipCount: count, Name: name, Offset: t, Data: b[r:footer],
+			})
+			t = footer + 0x22 + int(b[footer+0x21])
+			continue
+		}
 		for range count {
 			if r+0x184 > len(b) {
-				return nil, fmt.Errorf("truncated clip record at 0x%04X", r)
+				return nil, nil, fmt.Errorf("truncated clip record at 0x%04X", r)
 			}
-			length := int(b[r+0x183])
-			e := r + 0x184 + length
+			pathOffset, extra := r+0x183, 0
+			// Observed V25 variant: one DeShAkE block extends the common
+			// prefix by 383 bytes. Other effect layouts remain unsupported.
+			if binary.LittleEndian.Uint32(b[r:]) == 1 &&
+				binary.LittleEndian.Uint32(b[r+0x78:]) == 1 &&
+				bytes.Equal(b[r+0x93:r+0x9B], []byte("\x07DeShAkE")) {
+				extra = 0x17F
+				pathOffset += extra
+			}
+			if pathOffset >= len(b) {
+				return nil, nil, fmt.Errorf("truncated source path at 0x%04X", r)
+			}
+			length := int(b[pathOffset])
+			e := pathOffset + 1 + length
 			if e > len(b) {
-				return nil, fmt.Errorf("truncated source path at 0x%04X", r)
+				return nil, nil, fmt.Errorf("truncated source path at 0x%04X", r)
+			}
+			path := string(b[pathOffset+1 : e])
+			if !windowsSourcePath(path) {
+				return nil, nil, fmt.Errorf("unsupported source path layout at 0x%04X (length byte at 0x%04X)", r, pathOffset)
 			}
 			end := 0
 			switch binary.LittleEndian.Uint32(b[r:]) {
 			case 1:
 				end = e + 0x32E
 				if end > len(b) {
-					return nil, fmt.Errorf("truncated video record at 0x%04X", r)
+					return nil, nil, fmt.Errorf("truncated video record at 0x%04X", r)
 				}
 				if binary.LittleEndian.Uint32(b[e+0x48:]) != 2 {
-					return nil, fmt.Errorf("unsupported video record layout at 0x%04X", r)
+					return nil, nil, fmt.Errorf("unsupported video record layout at 0x%04X", r)
+				}
+				if extra != 0 && (e+0xEC+length >= end || !bytes.Equal(b[e+0xEC:e+0xEC+length], []byte(path)) || b[e+0xEC+length] != 0) {
+					return nil, nil, fmt.Errorf("unverified extended video descriptor at 0x%04X", r)
 				}
 			case 2:
 				if e+0x42 > len(b) {
-					return nil, fmt.Errorf("truncated audio record at 0x%04X", r)
+					return nil, nil, fmt.Errorf("truncated audio record at 0x%04X", r)
 				}
 				k := uint64(binary.LittleEndian.Uint32(b[e+0x3E:]))
 				recordEnd := uint64(e) + 0x42 + k*0x44 + 0x0D
 				if recordEnd > uint64(len(b)) {
-					return nil, fmt.Errorf("truncated audio entries at 0x%04X", r)
+					return nil, nil, fmt.Errorf("truncated audio entries at 0x%04X", r)
 				}
 				end = int(recordEnd)
 			default:
-				return nil, fmt.Errorf("unsupported clip record type at 0x%04X", r)
+				return nil, nil, fmt.Errorf("unsupported clip record type at 0x%04X", r)
 			}
 			records = append(records, mediaRecord{
-				path: string(b[r+0x184 : e]), start: r, end: e, recordEnd: end,
+				path: path, start: r, end: e, recordEnd: end, pathOffset: pathOffset, prefixExtra: extra,
 				group: group, groupOffset: t, groupCode: code, groupCount: count,
 			})
 			r = end
 		}
 		if r+0x22 > len(b) {
-			return nil, fmt.Errorf("truncated track footer at 0x%04X", r)
+			return nil, nil, fmt.Errorf("truncated track footer at 0x%04X", r)
+		}
+		if !trackFooter(b, r) {
+			return nil, nil, fmt.Errorf("unsupported track footer at 0x%04X", r)
 		}
 		n := int(b[r+0x21])
 		if r+0x22+n > len(b) {
-			return nil, fmt.Errorf("truncated track name at 0x%04X", r)
+			return nil, nil, fmt.Errorf("truncated track name at 0x%04X", r)
 		}
 		name := decodeTrackName(b[r+0x22 : r+0x22+n])
 		for i := firstRecord; i < len(records); i++ {
@@ -266,7 +370,52 @@ func mediaRecords(b []byte) ([]mediaRecord, error) {
 		}
 		t = r + 0x22 + n
 	}
-	return records, nil
+	return records, unsupported, nil
+}
+
+func windowsSourcePath(path string) bool {
+	if len(path) < 4 || strings.IndexByte(path, 0) >= 0 {
+		return false
+	}
+	return ((path[0] >= 'A' && path[0] <= 'Z' || path[0] >= 'a' && path[0] <= 'z') && path[1:3] == ":\\") || strings.HasPrefix(path, `\\`)
+}
+
+func titleGroupFooter(b []byte, start int, nextCode uint32) (int, string, error) {
+	found, name := -1, ""
+	for f := start; f+0x22+8 <= len(b); f++ {
+		if !trackFooter(b, f) {
+			continue
+		}
+		n := int(b[f+0x21])
+		next := f + 0x22 + n
+		if n == 0 || next+8 > len(b) || binary.LittleEndian.Uint32(b[next:]) != nextCode {
+			continue
+		}
+		valid := true
+		for _, c := range b[f+0x22 : next] {
+			if c < 0x20 || c == 0x7F {
+				valid = false
+			}
+		}
+		if !valid {
+			continue
+		}
+		if found >= 0 {
+			return 0, "", fmt.Errorf("ambiguous title group footer after 0x%04X", start)
+		}
+		found, name = f, decodeTrackName(b[f+0x22:next])
+	}
+	if found < 0 {
+		return 0, "", fmt.Errorf("unsupported title group layout at 0x%04X", start)
+	}
+	return found, name, nil
+}
+
+func trackFooter(b []byte, f int) bool {
+	var zeros [21]byte
+	return f >= 0 && f+0x22 <= len(b) && binary.LittleEndian.Uint32(b[f:]) == 0 &&
+		(binary.LittleEndian.Uint32(b[f+4:]) == 0 || binary.LittleEndian.Uint32(b[f+4:]) == 5) &&
+		binary.LittleEndian.Uint32(b[f+8:]) == 0x201 && bytes.Equal(b[f+12:f+0x21], zeros[:])
 }
 
 // The observed one-byte Ü is shared by Windows-1252 and ISO-8859-1.
@@ -274,7 +423,7 @@ func decodeTrackName(b []byte) string {
 	return strings.ReplaceAll(string(b), "\xDC", "Ü")
 }
 
-func audioInfo(b []byte, end int) *project.AudioInfo {
+func audioInfo(b []byte, end int, kind string) *project.AudioInfo {
 	if end+0x2C > len(b) {
 		return nil
 	}
@@ -284,6 +433,16 @@ func audioInfo(b []byte, end int) *project.AudioInfo {
 		PCMByteRate:   int(binary.LittleEndian.Uint32(b[end+0x24:])),
 		BlockAlign:    int(binary.LittleEndian.Uint16(b[end+0x28:])),
 		BitsPerSample: int(binary.LittleEndian.Uint16(b[end+0x2A:])),
+	}
+	if kind == "video" {
+		if end+0x224 > len(b) {
+			return nil
+		}
+		a.Channels = int(binary.LittleEndian.Uint16(b[end+0x21C:]))
+		a.BitsPerSample = int(binary.LittleEndian.Uint16(b[end+0x21E:]))
+		a.SampleRate = int(binary.LittleEndian.Uint32(b[end+0x220:]))
+		a.BlockAlign = a.Channels * a.BitsPerSample / 8
+		a.PCMByteRate = a.SampleRate * a.BlockAlign
 	}
 	if a.Channels < 1 || a.Channels > 8 || a.SampleRate < 8000 || a.SampleRate > 384000 || a.BitsPerSample < 1 || a.BitsPerSample > 64 || a.BitsPerSample%8 != 0 || a.BlockAlign != a.Channels*a.BitsPerSample/8 || a.PCMByteRate != a.SampleRate*a.BlockAlign {
 		return nil

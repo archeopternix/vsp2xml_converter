@@ -73,6 +73,20 @@ Die Zuordnungen `Test0103` als ungetrimmte Videobasis und `Test0502` als vertaus
 
 `Test0103` und `Test0301`, `Audio0603` und `Audio0604` sowie `Audio0701` und `Audio0801` unterscheiden sich im `Contents`-Stream jeweils ausschließlich in der Zeichenfolge des internen Projektnamens. Diese Paare liefern keine voneinander unabhängigen Strukturvarianten.
 
+### 1.3 Zusätzliches Praxisprojekt: 2022 Ostern Ingolstadt
+
+`2022 Ostern Ingolstadt.VSP` besitzt ebenfalls die Kennung `V25.00`. Der `Contents`-Stream umfasst 35372 Bytes. Der FPS-Rohwert bei `0x45` beträgt 59999, die Auflösung 1920 × 1080 und der Kopf-Zeittext `00:01:20:10`. Die Hauptvideogruppe enthält 14 Records, Titel1 einen gezählten Eintrag und Musik1 vier Audio-Records. Es sind neun verschiedene Videoquellen und eine M4A-Quelle vorhanden.
+
+Die folgenden Abweichungen sind direkt in dieser Datei beobachtet; sie erweitern die Aussagen zum ursprünglichen 34-Dateien-Korpus nur für diese konkrete Variante:
+
+- Der erste Videorecord beginnt unverändert bei `R = 0xAEB`. Bei `R + 0x78` steht uint32 1; bei `R + 0x93` folgt die Bytefolge `07 44 65 53 68 41 6B 45` (Längenbyte 7 und `DeShAkE`). Die vollständige Struktur und Bedeutung dieses Effektbereichs ist UNKNOWN / OPEN.
+- Das erste Pfadlängenbyte liegt bei `0xDED`, also `R + 0x302` statt `R + 0x183`. Die Differenz beträgt `0x17F` = 383 Bytes. Der Pfad umfasst 65 Bytes; `E = 0xE2F`. Die zweite Pfadkopie liegt wie bisher bei `E + 0xEC`, der Wert bei `E + 0x48` beträgt 2 und der Record endet bei `E + 0x32E = 0x115D`. Diese Positionen und Werte sind CONFIRMED für diesen Record.
+- Die übrigen 13 Videorecords besitzen den bisherigen Pfadoffset und jeweils 1267 Bytes Gesamtlänge. Der letzte endet bei `0x51B4`; danach folgen der bekannte Gruppenabschluss und der Name `Video`.
+- Die Titel1-Gruppe beginnt bei `0x5C8A` mit Gruppenkennung 7 und Zähler 1. Zwischen `0x5C92` und ausschließlich `0x6A43` liegen 3505 Bytes Titel-Nutzdaten, unter anderem mit den Strings `UVS `, `FADE`, `Fade.dll` und `CLRBT`. Der Inhalt und seine interne Record-Aufteilung bleiben UNKNOWN / OPEN. Bei `0x6A43` folgt der bekannte Gruppenabschluss, bei `0x6A65` der Name `Titel1` und bei `0x6A6B` die nächste Gruppe mit Kennung 8. Die Gruppengrenzen sind direkt beobachtet; ein allgemeines Titellayout ist daraus nicht belegt.
+- Die vier Musikrecords beginnen bei `0x6AD4`, `0x6DC6`, `0x7074` und `0x7366`. Ihre Timeline-In-Werte betragen 0, 1534, 1810 und 2050; die Längen 1534, 276, 240 und 357. Audio-Descriptor und gezählte Eintragsfolge entsprechen dem bisherigen Layout. Die M4A-Quelle besitzt 44100 Hz, zwei Kanäle, 16 Bit und 176400 PCM-Bytes/s.
+
+Die Videopositionen enden bei 2410, die Musikpositionen bei 2407. Der Kopf-Zeittext ergibt dagegen bei nominell 60 FPS 4810 Frames. Die Zuordnung zwischen diesen Schnittzählern, der Kopf-Zeitbasis und realen Sekunden ist UNKNOWN / OPEN. Eine automatische Verdoppelung der Clip-Werte oder Änderung der Projekt-FPS ist durch diese Datei allein nicht abgesichert. Die nachfolgenden Tabellen zu festen Pfadoffsets und Record-Längen beziehen sich weiterhin auf den ursprünglichen Korpus, sofern diese Variante nicht ausdrücklich genannt ist.
+
 ## 2. Zahlen, Adressen und Begriffe
 
 Alle Offsets sind hexadezimale Byteadressen ab Null. Mehrbytewerte der hier beschriebenen Strukturen sind Little-Endian (LE).
