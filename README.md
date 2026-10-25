@@ -1,6 +1,10 @@
 # vsp2xml
 
-A small Go CLI for reading Corel VideoStudio 2023 `.VSP` projects and exporting generic JSON or FCPXML.
+A small Go CLI for reading VideoStudio `.VSP` projects and exporting generic JSON or FCPXML.
+
+The CLI detects the stored version before parsing tracks and selects either the existing `V25.00` parser or a separate `9.00` parser. Unsupported versions are reported with their version number. A parser error is returned directly; another version is never attempted. `GetVSPVersion(path)` returns the header version without a leading `V`.
+
+V9 support is based on `Marco_2006_BadKleinkirchheim.VSP`: 25 fps, 720 × 576, 9975 frames, 72 video clips and six audio clips across Video, Voice and Music tracks, sharing 75 media sources. It reads Windows-1252 paths, source ranges, timeline positions, audio descriptors and variable keyframe counts. Four observed `uvColAdj` prefixes are preserved as raw data; their effects are omitted from XML. Overlay images and titles are also preserved as opaque track data and omitted with warnings. Unknown effect layouts, transitions and ambiguous track boundaries are rejected. V9 video media assumes source audio is present, so XML includes one matching source-audio element per video clip. Camera-audio channels and sample rates remain unset because video source descriptors are not decoded. Keyframe automation is not reconstructed. Regenerate older V9 JSON from VSP to obtain the source-audio flag. Accurate playback and import still require checking against the original media. Other V9 layouts are not yet validated.
 
 The parser reads the OLE/CFB `Contents` stream and produces a generic JSON document containing:
 

@@ -73,7 +73,7 @@ func run(args []string) error {
 	var err error
 	switch strings.ToLower(filepath.Ext(input)) {
 	case ".vsp":
-		doc, err = vsp.ParseFile(input)
+		doc, err = vsp.ParseVersionedFile(input)
 	case ".json":
 		var data []byte
 		data, err = os.ReadFile(input)
