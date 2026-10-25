@@ -2,9 +2,13 @@
 
 A small Go CLI for reading VideoStudio `.VSP` projects and exporting generic JSON or FCPXML.
 
+## Supported projects
+
 The CLI detects the stored version before parsing tracks and selects either the existing `V25.00` parser or a separate `9.00` parser. Unsupported versions are reported with their version number. A parser error is returned directly; another version is never attempted. `GetVSPVersion(path)` returns the header version without a leading `V`.
 
-V9 support is based on `Marco_2006_BadKleinkirchheim.VSP`: 25 fps, 720 × 576, 9975 frames, 72 video clips and six audio clips across Video, Voice and Music tracks, sharing 75 media sources. It reads Windows-1252 paths, source ranges, timeline positions, audio descriptors and variable keyframe counts. Four observed `uvColAdj` prefixes are preserved as raw data; their effects are omitted from XML. Overlay images and titles are also preserved as opaque track data and omitted with warnings. Unknown effect layouts, transitions and ambiguous track boundaries are rejected. V9 video media assumes source audio is present, so XML includes one matching source-audio element per video clip. Camera-audio channels and sample rates remain unset because video source descriptors are not decoded. Keyframe automation is not reconstructed. Regenerate older V9 JSON from VSP to obtain the source-audio flag. Accurate playback and import still require checking against the original media. Other V9 layouts are not yet validated.
+V9 support is based on the previously analyzed `Marco_2006_BadKleinkirchheim.VSP`: 25 fps, 720 × 576, 9975 frames, 72 video clips and six audio clips across Video, Voice and Music tracks, sharing 75 media sources. It reads Windows-1252 paths, source ranges, timeline positions, audio descriptors and variable keyframe counts. Four observed `uvColAdj` prefixes are preserved as raw data; their effects are omitted from XML. Overlay images and titles are also preserved as opaque track data and omitted with warnings. Unknown effect layouts, transitions and ambiguous track boundaries are rejected. V9 video media assumes source audio is present, so XML includes one matching source-audio element per video clip. Camera-audio channels and sample rates remain unset because video source descriptors are not decoded. Keyframe automation is not reconstructed. Regenerate older V9 JSON from VSP to obtain the source-audio flag. Accurate playback and import still require checking against the original media. Other V9 layouts are not yet validated. The V9 sample is not included in the current repository; its layout and implementation assumptions are described in [section 9 of the format specification](docs/VSP_Documentation.md#9-vsp-900-separates-versionslayout).
+
+## Parsed data and limitations
 
 The parser reads the OLE/CFB `Contents` stream and produces a generic JSON document containing:
 
@@ -16,7 +20,7 @@ The parser reads the OLE/CFB `Contents` stream and produces a generic JSON docum
 - raw timing-field metadata,
 - parser warnings.
 
-The parser targets the `V25.00` layout documented in [VSP_Documentation.md](docs/VSP_Documentation.md) using the original 34 supplied projects and the additional `2022 Ostern Ingolstadt.VSP` project. It follows the 61 stored track groups and their clip counts, including empty groups. Each counted video or audio record supplies its own source path, source range and absolute timeline position. Only occupied supported groups appear in JSON tracks, with their stored names and separate track indices; numeric VSP group and clip-track codes are retained in raw fields. Repeated source paths share a media entry. Empty projects have empty media, track and clip arrays.
+The parser targets the `V25.00` layout documented in [VSP_Documentation.md](docs/VSP_Documentation.md) using the original 34 supplied projects and the additional `2022 Ostern Ingolstadt.VSP` project. It follows the 61 stored track groups and their clip counts, including empty groups. Each counted video or audio record supplies its own source path, source range and absolute timeline position. Before camera-audio derivation, only occupied supported groups appear in JSON tracks, with their stored names and separate track indices; numeric VSP group and clip-track codes are retained in raw fields. Repeated source paths share a media entry. Empty projects have empty media, track and clip arrays.
 
 The supported cuts include multiple clips on one track, gaps, two overlay tracks, language and Music1 audio, independently moved separated audio, and removal of a middle video clip. Video record lengths depend on path length; audio record lengths also depend on their stored 68-byte entry count. Record traversal retains only the counted records. Effects, transitions, speed changes and audio/video link reconstruction remain outside the supported scope. Enhanced-media replacement and additional VSP layouts are planned for later phases.
 
@@ -61,7 +65,7 @@ If the media path saved in the VSP file is unavailable, search another directory
 go run ./cmd/vsp2xml ./test/Test1.VSP --media-dir /path/to/media -o Test1.json
 ```
 
-The JSON keeps `originalPath` and adds `resolvedPath` when the file is found. Missing or ambiguous matches produce a warning.
+The JSON keeps `originalPath` and adds `resolvedPath` when the file is found. When `--media-dir` is supplied, missing or ambiguous matches produce a warning. An existing original path takes precedence; otherwise the directory is searched recursively for exactly one case-insensitive full filename match, including its extension. Without `--media-dir`, unavailable original paths remain unchanged without a missing-file warning.
 
 `-o` accepts a filename or the shorthand `json` / `fcpxml`, ignoring case. Shorthand replaces the input's final extension (for example, `holiday.VSP -o fcpxml` produces `holiday.fcpxml`). A supplied filename is used as given; its extension selects the exporter: `.json` writes generic JSON; `.xml` and `.fcpxml` write FCPXML 1.7. Other extensions are rejected.
 
@@ -79,25 +83,61 @@ XML exports video clips with source audio enabled and separate soundtracks, pres
 bin/vsp2xml ./test/Test4.VSP -o Test4.xml --strict
 ```
 
+## JSON model and timing
+
 JSON retains the complete parser data, including audio timing and track assignments. Export status and notes are optional model fields populated by the XML exporter; ordinary JSON inspection does not add them.
 
-Each clip stores its timing in `frames`: `duration`, `sourceIn`, `sourceOut`, `timelineIn`, and `timelineOut`, all in the project's frame timebase. This replaces the former flat clip timing fields (`durationFrames`, `sourceInFrames`, `sourceOutFrames`, `timelineInFrames`, `timelineOutFrames`). Regenerate older JSON from VSP before converting it to FCPXML; the flat clip fields are no longer read. Project `durationFrames` and media `originalDurationFrames` remain unchanged.
+The current model is defined in [internal/project/model.go](internal/project/model.go). Its top-level fields are `schemaVersion` (currently `"1.0"`), `source`, `project`, `media`, `tracks`, `clips`, and optional `raw`, `warnings`, and `errors`. Diagnostics are top-level arrays of `{code, message, severity}`; there is no nested `diagnostics` or `tool` object. Media and clip IDs connect records; track indices connect clips to tracks. Empty media, track and clip collections are arrays.
 
-Video source audio channels, sample rate and sample size are read from the video descriptor at path-end offsets `0x21C`, `0x220` and `0x21E`; their interpretation is strongly inferred from the supplied AVI/MP4 records. The JSON audio descriptor reports the corresponding decoded PCM block alignment and byte rate, not a compressed bitrate. Videos with enabled source audio receive derived audio clips on a dedicated audio track per video track. Each derived clip uses the video's media, source range and timeline position; `derivedFromClipId` identifies its originating video. Each camera-audio track follows its video track, with sequential track indices and matching clip references. Each derived audio clip immediately follows its video clip; existing clip IDs are preserved. Ingolstadt uses `Video` index `1`, `Video Audio` index `2`, and `Musik1` index `3`. Muted videos and clips with matching detached audio do not generate additional audio clips. Older JSON input is expanded in the same way when converted through the CLI.
+Each clip stores its timing in `frames`: `duration`, `sourceIn`, `sourceOut`, `timelineIn`, and `timelineOut`, all in the project's frame timebase. This replaces the former flat clip timing fields (`durationFrames`, `sourceInFrames`, `sourceOutFrames`, `timelineInFrames`, `timelineOutFrames`). Regenerate older JSON from VSP before converting it to FCPXML; the flat clip fields are no longer read. Project `durationFrames` and media `originalDurationFrames` remain unchanged. Out points are exclusive: `sourceOut = sourceIn + duration` and `timelineOut = timelineIn + duration`.
 
-FCPXML exports each video clip as a `clip` containing a `video` element and, when available, one source `audio` element with `lane="-1"`. This keeps consecutive source audio clips on the same lane without also including implicit asset-clip audio. The first video track occupies the primary storyline, with gaps between clips and through the project end. Overlay tracks use positive lanes connected to the primary clips or gaps, preserving their timeline positions. Soundtracks from audio-only media are exported as standalone named clips in connected storylines, starting at `lane="-2"` (Audio 2), with additional soundtrack tracks on `-3`, `-4`, and so on. Their source ranges and timeline positions are preserved, including audio that continues beyond the video. Source audio is enabled regardless of the JSON `audioEnabled` value. Separate camera-audio records are omitted to avoid duplicating the video source audio. Actual Resolve track placement and playback still require an import check.
+For V25, video source audio channels, sample rate and sample size are read from the video descriptor at path-end offsets `0x21C`, `0x220` and `0x21E`; their interpretation is strongly inferred from the supplied AVI/MP4 records. The JSON audio descriptor reports the corresponding decoded PCM block alignment and byte rate, not a compressed bitrate. Videos with enabled source audio receive derived audio clips on a dedicated audio track per video track. Each derived clip uses the video's media, source range and timeline position; `derivedFromClipId` identifies its originating video. Each camera-audio track follows its video track, with sequential track indices and matching clip references. Each derived audio clip immediately follows its video clip; existing clip IDs are preserved. Ingolstadt uses `Video` index `1`, `Video Audio` index `2`, and `Musik1` index `3`. Muted videos and clips with matching detached audio do not generate additional audio clips. Older JSON input is expanded in the same way when converted through the CLI.
 
 The separated-audio samples `Test0901`–`Test0903` infer `clip.audioEnabled: false` for a video in stored mode 9 only when exactly one video and one audio clip share its media and source range. The detached audio keeps its own timeline position, including the move to frame 48 in `Test0902`/`Test0903`. Mode 9 alone does not disable audio on overlays or other clips. Separation after independently trimming either source range, ambiguous pairings, and separation with the audio record deleted remain unresolved. Regenerate older JSON exports from VSP to obtain the new source audio metadata and clip state.
 
+Project frame rate is read exclusively from the `Contents` header as a rational value with denominator 1000 (for example, 59940/1000 fps). Header timecodes accept both `HH:MM:SS:FF` and `HH:MM:SS.FF` and use the rounded nominal frame count. The saved header duration is retained separately from `raw.timelineEndFrames`; discrepancies produce a warning. The internal `.VSP` path supplies the project name when available; `source.fileName` still identifies the input file. Audio packet rates never determine the project frame rate. For example, `AudioM4A.VSP` and `AudioMP3.VSP` both store 29.970 project fps; audio packet rates near 43.066 and 38.281 are independent of that value. `AudioMP3.VSP` retains its internal project name `AudioMP4.VSP`.
+
+For V25, stored video metadata is available as optional `media.video`: `frameRate`, `width`, `height` and descriptor `frameCount`. Their source interpretation is strongly inferred in the format specification. This descriptor count remains separate from `originalDurationFrames`, which uses the clip-head length in the cut timebase. Source FPS never replaces project FPS. A universal conversion between native source counts, cut timing and header duration is unresolved; the exporter continues to use the project rate.
+
+Audio descriptors are read relative to length-prefixed Windows source paths (ASCII in the V25 corpus, Windows-1252 for V9 media paths). Plausible descriptors supply sample rate, channels, bits per sample, block alignment and decoded `pcmByteRate`. The compressed source `bitRate` remains unknown (`null` in an available audio descriptor); no bitrate is inferred from a filename, a PCM rate or an unidentified numeric field, and ffprobe is not invoked. Codec IDs and audio packet rates are not exposed as decoded model fields. A source can contain both video and audio.
+
+## FCPXML export
+
+FCPXML exports each video clip as a `clip` containing a `video` element and, when available, one source `audio` element with `lane="-1"`. This keeps consecutive source audio clips on the same lane without also including implicit asset-clip audio. The first video track occupies the primary storyline, with gaps between clips and through the project end. Overlay tracks use positive lanes connected to the primary clips or gaps, preserving their timeline positions. Soundtracks from audio-only media are exported as standalone named clips in connected storylines, starting at `lane="-2"` (Audio 2), with additional soundtrack tracks on `-3`, `-4`, and so on. Their source ranges and timeline positions are preserved, including audio that continues beyond the video. Source audio is enabled regardless of the JSON `audioEnabled` value. Separate camera-audio records are omitted to avoid duplicating the video source audio. Actual Resolve track placement and playback still require an import check.
+
 JSON retains `clip.audioEnabled` and `clip.audioRole` for audio state and role information. The XML exporter ignores these fields, enables available video source audio, and assigns soundtracks the music role. Automatic VSP mute detection remains unresolved because no muted sample is supplied.
 
-Project frame rate is read exclusively from the `Contents` header as a rational value with denominator 1000 (for example, 59940/1000 fps). Header timecodes accept both `HH:MM:SS:FF` and `HH:MM:SS.FF` and use the rounded nominal frame count. The saved header duration is retained separately from `raw.timelineEndFrames`; discrepancies produce a warning. The internal `.VSP` path supplies the project name when available; `source.fileName` still identifies the input file. Audio packet rates never determine the project frame rate.
-
-Stored video metadata is available as optional `media.video`: `frameRate`, `width`, `height` and descriptor `frameCount`. Their source interpretation is strongly inferred in the format specification. This descriptor count remains separate from `originalDurationFrames`, which uses the clip-head length in the cut timebase. Source FPS never replaces project FPS. A universal conversion between native source counts, cut timing and header duration is unresolved; the exporter continues to use the project rate.
-
-Audio descriptors are read relative to length-prefixed ASCII Windows source paths. Plausible descriptors supply sample rate, channels, bits per sample, block alignment and decoded `pcmByteRate`. The compressed source `bitRate` remains unknown (`null` in an available audio descriptor); no bitrate is guessed or queried with ffprobe. A source can contain both video and audio.
-
 The XML structure follows Apple's [FCPXML 1.7 DTD](https://developer.apple.com/library/archive/documentation/Miscellaneous/Conceptual/LegacyDTDsFinalCutPro/FCPXMLDTDv1.7/FCPXMLDTDv1.7.html). Picture dimensions are read from the VSP header and can also be supplied as project `width` and `height` in JSON. Missing dimensions produce a warning. Available audio descriptors supply asset channel and sample-rate attributes. Import compatibility must be checked in the target NLE with the actual source media. Effects, transitions, and explicit audio/video links are not reconstructed.
+
+## Architecture and validation
+
+The pipeline uses only the Go standard library:
+
+```text
+VSP -> OLE/CFB Contents -> version-specific parser -> project.Document -> JSON / FCPXML
+JSON -------------------------------------------> project.Document -> FCPXML
+```
+
+Generic JSON is the inspection and interchange boundary between parsing and export. Direct VSP-to-XML conversion uses the same in-memory model without writing an intermediate JSON file. The XML exporter consumes model fields and never reads binary VSP offsets. JSON preserves decoded values and selected raw fields or opaque payloads; it is not a lossless copy of the entire VSP. CMX3600 EDL output is outside the project scope.
+
+The parsers validate the supported record layouts and boundaries before returning a document. V25 keeps both 24-bit timing values and full 32-bit slots; a nonzero upper byte produces `W_UNKNOWN_TIMING_WIDTH` and candidate confidence. V9 reads full 32-bit values with a strongly inferred timing interpretation. A header/timeline mismatch produces `W_DURATION_MISMATCH` without automatic rescaling.
+
+The XML exporter requires schema `1.0`, no document errors, a positive project rate and duration, valid unique media IDs and track indices, and representable frame ranges. Exported clips must have verified confidence, matching media streams and tracks, consistent source/timeline bounds, and no overlap on their track. Unsupported clips produce `W_UNEXPORTED_CLIP`; `--strict` makes these failures fatal. Intentional camera-audio omissions, preserved effects/titles, media-search warnings and header-duration warnings do not themselves fail strict mode. Strict mode does not certify timing or NLE compatibility.
+
+Warnings are printed on stderr; JSON stores them in `warnings`, and FCPXML includes them in a sequence note. XML export also populates the in-memory clip fields `exported` and `exportNotes`. The CLI writes only the selected format, so obtaining an export-status JSON report in addition to XML is not currently supported. Encoding and validation finish before an output file is opened.
+
+## Planned enhanced-media replacement
+
+Enhanced-media replacement remains unimplemented. `--media-dir` only relocates the same filename; it does not select an enhanced `.mov`, inspect media, or verify compatibility. There are no `inspect`, `convert`, `export`, or `verify` subcommands, mapping-file options, preferred-extension options, FPS-verification options, or duration-tolerance options.
+
+The retained design goals for a future replacement feature are:
+
+- Resolve explicit mappings first, then conservative base-name matches with preferred `.mov` candidates; report ambiguities and every replacement decision in JSON.
+- Probe actual source and replacement metadata, potentially with ffprobe. Compare rational frame rates, temporal origin and required source coverage before reusing frame positions; equal FPS alone does not establish equivalent timing.
+- Keep source in/out, duration and timeline in/out unchanged for compatible replacements. Record duration differences and coverage separately, with a configurable tolerance proposed at five frames; the exact treatment of unavailable source frames still needs to be specified.
+- Report probe failures and unavailable metadata, and account for variable frame rate, timecode/start offsets and dropped frames before claiming a faithful relink.
+
+Further work includes additional VSP layouts, explicit audio/video links, mute detection, unresolved timebases and import checks with original media. The former implementation concept and audio/FPS delta document have been consolidated here, in the format specification and in comments beside the implementation. Historical model sketches, CLI proposals and test instructions are superseded by the current code and this README.
 
 ## Layout
 
@@ -110,7 +150,11 @@ internal/export/    Generic JSON and FCPXML writers
 .vscode/            VS Code launch configuration
 ```
 
-Run `go test ./...` for regression tests covering all 35 supplied projects, the extended prefix and following clip positions, raw title preservation, rejection of damaged or ambiguous layouts, and XML omissions/strict mode. XML tests check structure and media/clip counts; they do not establish correct playback timing or Resolve import compatibility.
+## Verification status
+
+The repository contains 35 V25 sample projects under `test/` and currently no Go test files. `go test ./...` therefore does not provide regression coverage. Build with `go build -o bin/vsp2xml ./cmd/vsp2xml`; use the CLI examples above to inspect individual samples and compare their output with the [format specification](docs/VSP_Documentation.md). The V9 sample is not bundled.
+
+Future validation should cover trimmed and moved clips, separate audio, gaps and overlays, variable record lengths, preserved effects/titles, damaged or ambiguous boundaries, JSON-to-XML conversion and strict-mode omissions. Automated tests are added only when explicitly requested. XML structure and clip counts alone cannot establish correct playback timing or Resolve import compatibility; those require actual source media and an import check.
 
 ## License
 

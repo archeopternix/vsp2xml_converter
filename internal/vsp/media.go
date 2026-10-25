@@ -9,6 +9,10 @@ import (
 	"github.com/archeopternix/vsp2xml/internal/project"
 )
 
+// ResolveMedia keeps available original paths, otherwise recursively searches dir
+// for a unique case-insensitive filename match, including the extension. It only
+// relocates files; enhanced-media selection and metadata probing are not implemented.
+// Missing or ambiguous matches warn only when a search directory was supplied.
 func ResolveMedia(doc *project.Document, dir string) error {
 	if dir != "" {
 		info, err := os.Stat(dir)

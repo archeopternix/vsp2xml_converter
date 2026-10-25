@@ -1,3 +1,5 @@
+// Package export writes the generic project model as JSON or FCPXML without
+// reading VSP binary data. Import and playback require checks in the target NLE.
 package export
 
 import (
@@ -28,6 +30,12 @@ func node(name string, attrs ...string) xmlNode {
 	return n
 }
 
+// FCPXML writes version 1.7 using exact rational seconds from project frame timing.
+// Unsupported clips warn and are omitted, or fail in strict mode. Existing parser
+// warnings (including opaque effects/titles and duration mismatches) do not fail
+// strict mode by themselves. Separate camera audio is intentionally omitted;
+// each video includes available source audio regardless of AudioEnabled/AudioRole.
+// After encoding, clip export status is recorded in doc; warnings also appear in XML.
 func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 	fps := doc.Project.FrameRate
 	if doc.SchemaVersion != "1.0" {

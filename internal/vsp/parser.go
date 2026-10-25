@@ -1,3 +1,6 @@
+// Package vsp reads version-specific Contents layouts into the generic project
+// model. Only counted track records create clips; library paths and empty track
+// definitions do not. Binary field evidence is documented in docs/VSP_Documentation.md.
 package vsp
 
 import (
@@ -19,6 +22,8 @@ var (
 	projectPathRE = regexp.MustCompile(`(?i)[a-z]:\\[^\x00-\x1f\x7f-\xff]*?\.vsp\b`)
 )
 
+// ParseFile reads the supported V25 layout. Use ParseVersionedFile for inputs
+// whose version is not already known.
 func ParseFile(path string) (project.Document, error) {
 	doc := project.Document{SchemaVersion: "1.0"}
 	data, err := os.ReadFile(path)
@@ -45,6 +50,7 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 		return project.Document{}, fmt.Errorf("VSP version not found")
 	}
 	tc := timecodeRE.FindString(string(contents[0x0A:0x15]))
+	// Project FPS comes only from the header, never from source or audio packet rates.
 	rawFPS := binary.LittleEndian.Uint32(contents[0x45:0x49])
 	if rawFPS == 0 {
 		return project.Document{}, fmt.Errorf("invalid project frame rate in Contents header")
@@ -266,6 +272,9 @@ type unsupportedTrackGroup struct {
 	Data []byte `json:"data"`
 }
 
+// mediaRecords follows group counts and variable record lengths rather than
+// scanning arbitrary paths, which would also find unused library sources.
+// Descriptor offsets are relative to the length-prefixed source path's end.
 func mediaRecords(b []byte) ([]mediaRecord, []unsupportedTrackGroup, error) {
 	var records []mediaRecord
 	var unsupported []unsupportedTrackGroup
@@ -423,6 +432,9 @@ func decodeTrackName(b []byte) string {
 	return strings.ReplaceAll(string(b), "\xDC", "Ü")
 }
 
+// audioInfo decodes plausible PCM metadata for the known record kind. Byte rate
+// is decoded PCM throughput, not compressed source bitrate. Neither filenames
+// nor unidentified descriptor values establish a bitrate or codec ID.
 func audioInfo(b []byte, end int, kind string) *project.AudioInfo {
 	if end+0x2C > len(b) {
 		return nil
@@ -450,6 +462,8 @@ func audioInfo(b []byte, end int, kind string) *project.AudioInfo {
 	return a
 }
 
+// projectName prefers the last internal ASCII .VSP path over the input filename.
+// Normalize Windows separators before filepath.Base so this also works on Unix.
 func projectName(b []byte, fallback string) string {
 	paths := projectPathRE.FindAllString(string(b), -1)
 	if len(paths) == 0 {

@@ -1,10 +1,10 @@
 # Corel VideoStudio VSP – Formatspezifikation für Schnittdaten
 
-Stand: 4. Oktober 2026.
+Stand: 25. Oktober 2026. V25-Nachweise aus der bisherigen Analyse; V9-Ergänzung anhand des aktuellen Parsers.
 
 ## 1. Geltungsbereich und Nachweisstand
 
-Diese Spezifikation beschreibt die bislang identifizierten binären Strukturen der vorliegenden Corel-VideoStudio-Projektdateien. Der Fokus liegt auf Projekt-Zeitbasis, Medienquellen, Spurzuordnung, Quellbereichen und Positionen auf der Timeline. Transitions, Filter und Tempoänderungen liegen außerhalb des Geltungsbereichs. Ihre Records und Parameter werden hier nicht spezifiziert. Altprojekte werden zunächst migriert; eine Analyse weiterer ursprünglicher Versionslayouts erfolgt später.
+Diese Spezifikation beschreibt die bislang identifizierten binären Strukturen der vorliegenden Corel-VideoStudio-Projektdateien. Der Fokus liegt auf Projekt-Zeitbasis, Medienquellen, Spurzuordnung, Quellbereichen und Positionen auf der Timeline. Transitions, Filter und Tempoänderungen liegen außerhalb des Geltungsbereichs. Ihre Records und Parameter werden hier nicht spezifiziert. Die Abschnitte 1–8 beschreiben `V25.00`. Abschnitt 9 beschreibt separat das unterstützte `9.00`-Layout und dessen eingeschränkten Nachweisstand.
 
 Es handelt sich um eine partielle Reverse-Engineering-Spezifikation. Die beschriebenen VSP-Felder sind für die genannten Belegdateien nachgewiesen; ihre unveränderte Verwendung in anderen Versionen und Projektkonstellationen ist damit nicht belegt. Unbekannte Bytes sind nicht automatisch Padding oder reservierte Felder.
 
@@ -187,7 +187,7 @@ In allen 34 Belegdateien sind `Root Entry` und der Stream `Contents` vorhanden. 
 | `0x49` | 2 | uint16 LE | Projektbreite in Pixeln | CONFIRMED im vorhandenen 1920×1080-Korpus; andere Auflösungen offen |
 | `0x4B` | 2 | uint16 LE | Projekthöhe in Pixeln | CONFIRMED im vorhandenen 1920×1080-Korpus; andere Auflösungen offen |
 
-Ob `V25.00` eine reine Dateiformatversion, eine Produktversion oder eine kombinierte Kennung bezeichnet, ist UNKNOWN / OPEN. Andere Kennungswerte sind bislang nicht durch Belegdateien vertreten. Die unbeschriebenen Bereiche zwischen den Kopffeldern besitzen noch keine gesicherte Felddefinition.
+Ob `V25.00` eine reine Dateiformatversion, eine Produktversion oder eine kombinierte Kennung bezeichnet, ist UNKNOWN / OPEN. Die Aussagen dieses Abschnitts gelten für das V25-Korpus; die abweichende Kennung `9.00` wird in Abschnitt 9 behandelt. Die unbeschriebenen Bereiche zwischen den Kopffeldern besitzen noch keine gesicherte Felddefinition.
 
 ### 4.2 Projekt-Framerate und Frame-Dauer
 
@@ -611,4 +611,103 @@ Die logische Breite der vier Bytes umfassenden Timing-Slots bleibt offen, weil d
 
 Tempoänderungen, Transitions und Filter gehören nicht zum Umfang. Das Umbenennen von Spuren ist nach Angabe des Erstellers nicht möglich und wird nicht vorausgesetzt. Weitere Auflösungs-, Container-, Audio-Bittiefen- und Pfadvarianten sind keine aktuellen Anforderungen für die Beschreibung der vorliegenden Schnitte.
 
-Altprojekte werden zuerst migriert. Eine eigenständige Analyse älterer Versionslayouts und weiterer Versionskennungen ist auf einen späteren Zeitpunkt verschoben. Die aktuelle Definition beschreibt das vorliegende `V25.00`-Korpus und dessen nachgewiesene Schnittkonstellationen.
+Die vorstehenden Aussagen beschreiben das `V25.00`-Korpus und dessen nachgewiesene Schnittkonstellationen. Für `9.00` gelten die gesonderten Strukturen und Einschränkungen in Abschnitt 9. Weitere Versionskennungen bleiben offen.
+
+
+## 9. VSP 9.00: separates Versionslayout
+
+### 9.1 Geltungsbereich und Nachweisstand
+
+Der separate Parser in `internal/vsp/parser_v9.go` basiert auf dem zuvor analysierten Projekt `Marco_2006_BadKleinkirchheim.VSP`. Diese Datei ist im aktuellen Repository nicht enthalten. Die nachfolgenden Offsets und Bedingungen beschreiben die implementierte Interpretation; sie wurden bei dieser Dokumentationsaktualisierung nicht erneut am Binärbeleg geprüft. Daher erhalten V9-Feldbedeutungen hier höchstens STRONGLY INFERRED. Parserprüfungen sind keine unabhängigen Formatnachweise und keine allgemeine Definition aller V9-Projekte.
+
+Der bisher dokumentierte Beispielstand nennt 25 fps, 720 × 576 Pixel, 9975 Projektframes, 72 Video- und sechs Audioverwendungen in Video, Voice und Music sowie 75 verschiedene Medienquellen. Diese Zahlen bezeichnen geparste VSP-Verwendungen vor der Ableitung zusätzlicher Kamera-Audioclips durch die CLI. Vier Videoverwendungen besitzen den erkannten `uvColAdj`-Präfix. Andere V9-Konstellationen und die tatsächliche Wiedergabe mit Originalmedien sind nicht validiert.
+
+### 9.2 Versionskennung und Projektkopf
+
+Auch V9 wird aus dem OLE/CFB-Stream `Contents` gelesen. Alle Adressen in diesem Abschnitt beziehen sich auf diesen Stream; Mehrbytezahlen sind Little Endian.
+
+| Contents-Offset | Bytes | Implementierte Interpretation | Status |
+|---:|---:|---|---|
+| `0x00` | 1 | Länge 4 der Versionskennung | STRONGLY INFERRED |
+| `0x01` | 4 | ASCII `9.00`, ohne führendes `V` | STRONGLY INFERRED |
+| `0x08` | 11 | Zeittext `HH:MM:SS:FF` oder `HH:MM:SS.FF` | STRONGLY INFERRED |
+| `0x3F` | 4 | uint32, Projekt-FPS × 1000 | STRONGLY INFERRED |
+| `0x43` | 2 | uint16, Projektbreite | STRONGLY INFERRED |
+| `0x45` | 2 | uint16, Projekthöhe | STRONGLY INFERRED |
+| `0x5AB` | 8 | Beginn der ersten Spurgruppe | STRONGLY INFERRED |
+
+Die nominelle Zeittext-Umrechnung folgt Abschnitt 4.3 mit auf ganze FPS gerundeter Projekt-Framerate. Fehlender Zeittext oder FPS-Rohwert null werden abgelehnt. Kopf-Dauer und größtes geparstes Clip-Ende werden getrennt aufbewahrt; eine Abweichung wird gemeldet, ohne Schnittwerte umzudeuten. Die internen Projektpfade werden mit derselben ASCII-Pfadsuche wie bei V25 gesucht; die Windows-1252-Decodierung der Medienpfade ist keine allgemeine Decodierung aller Projekttexte.
+
+Die Versionsauswahl liest das Längenbyte und die folgende Kennung, entfernt ein optionales führendes `V` und wählt genau einen Parser für `25.00` oder `9.00`. Ein Fehler löst keinen Versuch mit dem anderen Layout aus. Die versionsspezifischen Parser prüfen ihre jeweils unterstützte konkrete Headerstruktur zusätzlich; V9 erwartet die Bytefolge `04 39 2E 30 30`.
+
+### 9.3 Spurgruppen und Grenzen
+
+Der Parser erwartet genau fünf Gruppen in dieser Reihenfolge:
+
+| Gruppenkennung | Verwendeter Name | Behandlung |
+|---:|---|---|
+| 0 | Video | Video-Records des Typs 1 |
+| 1 | Overlay | Bei Belegung opake Bild-/Overlay-Nutzdaten |
+| 2 | Title | Bei Belegung opake Titel-Nutzdaten |
+| 3 | Voice | Audio-Records des Typs 2 |
+| 4 | Music | Audio-Records des Typs 2 |
+
+Jede Gruppe beginnt bei `T` mit uint32 Gruppenkennung und uint32 Clip-Zähler bei `T + 4`; der erste Record beginnt bei `T + 8`. Die englischen Namen sind Parserzuordnungen, keine hier nachgewiesenen gespeicherten Tracknamen. Leere Gruppen werden durchlaufen, erzeugen aber keinen belegten JSON-Track. Quellenzahl, Recordzahl und belegte Spurzahl sind unterschiedliche Größen.
+
+Nach gezählten unterstützten Records erwartet der Parser einen vier Byte langen Nullwert. Dieser wird als Null-Transitionszähler interpretiert (STRONGLY INFERRED); andere Footer bzw. Transitions werden abgelehnt. Die nächste Gruppe beginnt unmittelbar danach.
+
+Für belegte Overlay-/Titelgruppen wird die nächste Gruppe gesucht: vor ihrer Kennung muss ein Null-Footer liegen. Eine leere Folgegruppe muss auf einen weiteren Null-Footer und die nachfolgende Gruppenkennung passen. Bei einer belegten Folgegruppe werden Mindestgröße, Recordtyp und Spurcode geprüft; der erwartete Typ ist 16 für Title bzw. 2 für Voice. Nur ein eindeutig passender Kandidat wird akzeptiert. Nutzdaten zwischen `T + 8` und dem Footer bleiben opak; ihre internen Recordgrenzen sind UNKNOWN / OPEN. Fehlende oder mehrdeutige Grenzen sind Fehler. Erhaltene Payloads werden in JSON als base64 unter `raw.unsupportedTrackGroups` abgelegt und mit `W_UNSUPPORTED_TRACK_GROUP` aus XML ausgelassen.
+
+### 9.4 Clip-Kopf und Medienpfade
+
+`R` bezeichnet den Recordanfang, `P` die Adresse des Pfadlängenbytes und `E = P + 1 + pathLength` das exklusive Pfadende.
+
+| Relativ zu R | Bytes | Implementierte Interpretation | Status |
+|---:|---:|---|---|
+| `0x00` | 4 | uint32 Recordtyp: 1 Video, 2 Audio | STRONGLY INFERRED |
+| `0x04` | 4 | uint32 Timeline-In in Frames | STRONGLY INFERRED |
+| `0x08` | 4 | uint32 Source-In in Frames | STRONGLY INFERRED |
+| `0x0C` | 4 | uint32 ungetrimmte Quelldauer | STRONGLY INFERRED |
+| `0x10` | 4 | uint32 verwendete Clip-Länge | STRONGLY INFERRED |
+| `0x14` | 4 | uint32 Spurcode, muss zur Gruppe passen | STRONGLY INFERRED |
+| `0x78` | 4 | uint32 Effekt-Präfixindikator | STRONGLY INFERRED |
+| `0x115` | variabel | Pfadlängenbyte und Medienpfad ohne Effekt-Präfix | STRONGLY INFERRED |
+
+V9 liest diese Timing-Slots vollständig als uint32. Die V25-Beschränkung auf 24 auswertbare Bits wird nicht übernommen. Source-Out und Timeline-Out werden jeweils als In plus Länge berechnet. Länge null und Quellbereiche über der gespeicherten Quelldauer werden abgelehnt. Die JSON-Konfidenz `verified` bezeichnet die Akzeptanz durch die aktuellen Parserregeln; sie erhöht nicht den binären Nachweisstatus und bestätigt keine Wiedergabe.
+
+Medienpfade sind mit einem uint8-Längenbyte versehen und werden als Windows-1252 decodiert. Die Pfadprüfung akzeptiert Windows-Laufwerkspfade und UNC-Pfade. Wiederholte Pfade werden ohne Beachtung der Groß-/Kleinschreibung zu einer Medienquelle zusammengeführt. Medienarten werden aus Recordtyp und Spurgruppe bestimmt; Audio-Paketraten und Dateiendungen definieren keine Projekt-FPS.
+
+### 9.5 Variable Recordlängen und Effekt-Präfix
+
+| Recordart | Zähleradresse | Beginn der gezählten Einträge | Eintragsgröße | Nachlauf |
+|---|---|---|---:|---:|
+| Video | `E + 0x48` | `E + 0x4C` | `0x24` Bytes | `0x10` Bytes |
+| Audio | `E + 0x3E` | `E + 0x42` | `0x24` Bytes | `0x0C` Bytes |
+
+Mit uint32-Zähler `K` ergibt sich das exklusive Recordende:
+
+```text
+Video: E + 0x4C + K × 0x24 + 0x10
+Audio: E + 0x42 + K × 0x24 + 0x0C
+```
+
+Die Interpretation der gezählten Bereiche als Keyframe-Einträge ist STRONGLY INFERRED. Die Anzahl wird als `keyframeEntryCount` erhalten; ihre Parameter und Automation werden nicht rekonstruiert. Die V25-Audioeintragsgröße `0x44` und dessen Nachlauf dürfen nicht übernommen werden.
+
+Beim unterstützten Video-Effekt-Präfix steht bei `R + 0x78` der Wert 1 und bei `R + 0x90` die Bytefolge `0E` gefolgt von ASCII `Ulead uvColAdj`. Der Parser verschiebt `P` um `0x277` Bytes, also von `R + 0x115` auf `R + 0x38C`. Andere nichtnull Präfixindikatoren bzw. abweichende Signaturen werden abgelehnt. Die vollständige Effektstruktur ist UNKNOWN / OPEN; die Signaturprüfung validiert keine Effektparameter. Die Bytes von `R` bis einschließlich Pfadlängenbyte werden unter `clip.rawFields.effectPrefixRaw` erhalten, der Effekt selbst mit `W_UNEXPORTED_EFFECT` aus XML ausgelassen. Schnitt und Medienreferenz bleiben bestehen.
+
+### 9.6 Audio-Descriptor und offene Grenzen
+
+Audio-Records verwenden relativ zu `E` dieselben ausgelesenen Positionen für Kanalzahl, Samplingrate, PCM-Byte-Rate und Bittiefe wie Abschnitt 6:
+
+| Relativ zu E | Bytes | Implementierte Interpretation |
+|---:|---:|---|
+| `0x1E` | 2 | uint16 Kanäle |
+| `0x20` | 4 | uint32 Samplingrate in Hz |
+| `0x24` | 4 | uint32 dekodierte PCM-Bytes/s |
+| `0x2A` | 2 | uint16 Bits pro Sample |
+
+Die Bedeutungen sind STRONGLY INFERRED. Bei V9 wird `E + 0x28` nicht als dekodiertes PCM-Block-Alignment übernommen. Stattdessen wird `blockAlign = channels × bitsPerSample / 8` berechnet. Akzeptiert werden 1–8 Kanäle, 8000–384000 Hz und durch acht teilbare Bittiefen von 8–64 Bit, wenn `pcmByteRate = sampleRate × blockAlign` gilt. Bei unplausiblen Werten bleibt der optionale Descriptor leer. Eine komprimierte Quell-Bitrate wird nicht abgeleitet.
+
+Video-Quellendescriptoren werden in V9 nicht decodiert. Der Parser nimmt Quellton für jedes Videomedium an (`hasAudio: true`), ohne Kanäle und Samplingrate zu kennen. Dies ist eine Implementierungsannahme, kein nachgewiesenes Audio-Flag des Formats. Die CLI leitet daraus Kamera-Audioclips ab; der XML-Exporter verwendet stattdessen genau ein Quellaudioelement je Video und lässt separate Kamera-Audiorecords aus. Mute-Zustände und explizite Bild-/Ton-Links sind für V9 nicht rekonstruiert.
+
+Transitions, weitere Effektvarianten, Keyframe-Automation und die internen Overlay-/Titelstrukturen bleiben UNKNOWN / OPEN. Ein erfolgreicher Export, auch unter `--strict`, bestätigt weder vollständige V9-Unterstützung noch korrekte Ziel-NLE-Spurzuordnung oder Wiedergabe.
