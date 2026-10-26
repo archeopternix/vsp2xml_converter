@@ -1,7 +1,11 @@
+// Package project defines the shared in-memory and JSON representation used by
+// parsers and exporters. It preserves decoded fields and selected raw data, not
+// a lossless VSP copy; exporters do not need to interpret binary record offsets.
 package project
 
 import "fmt"
 
+// Frame is an integer cut position or duration; seconds are derived at export.
 type Frame int64
 
 type Rational struct {
@@ -25,6 +29,8 @@ type Project struct {
 	Height           int      `json:"height,omitempty"`
 }
 
+// AudioInfo describes decoded PCM. BitRate remains nil unless a compressed source
+// bitrate is known; the current parsers do not determine one or invoke ffprobe.
 type AudioInfo struct {
 	SampleRate    int    `json:"sampleRate"`
 	Channels      int    `json:"channels"`
@@ -61,7 +67,9 @@ type Track struct {
 	Kind  string `json:"kind"`
 }
 
-// Frames describes clip timing in the project's frame timebase.
+// Frames describes clip timing in the project's frame timebase, with exclusive
+// out points: SourceOut = SourceIn + Duration, TimelineOut = TimelineIn + Duration.
+// Native source descriptor counts remain separate; unresolved timebases are not rescaled.
 type Frames struct {
 	Duration    Frame `json:"duration"`
 	SourceIn    Frame `json:"sourceIn"`
@@ -78,7 +86,8 @@ type Clip struct {
 	TrackName  string `json:"trackName"`
 	// DerivedFromClipID identifies generated camera audio, not a separate VSP record.
 	DerivedFromClipID string `json:"derivedFromClipId,omitempty"`
-	// AudioEnabled controls embedded video audio or an audio-only clip; nil keeps audio enabled.
+	// AudioEnabled records audio state; nil means enabled for derived camera audio.
+	// FCPXML currently ignores this field and includes available video source audio.
 	AudioEnabled       *bool          `json:"audioEnabled,omitempty"`
 	AudioRole          string         `json:"audioRole,omitempty"`
 	Frames             Frames         `json:"frames"`
@@ -95,6 +104,8 @@ type Diagnostic struct {
 	Severity string `json:"severity"`
 }
 
+// Document is the schema 1.0 interchange boundary. Warnings and errors are top-level
+// arrays; XML export adds per-clip export status to this model after encoding.
 type Document struct {
 	SchemaVersion string         `json:"schemaVersion"`
 	Source        Source         `json:"source"`
@@ -108,6 +119,8 @@ type Document struct {
 }
 
 // SeparateCameraAudio places derived audio tracks and clips beside their videos.
+// It skips disabled source audio, existing derived clips and matching detached
+// audio. Existing clip IDs survive; track indices and references are reordered.
 func (doc *Document) SeparateCameraAudio() {
 	media := make(map[string]Media, len(doc.Media))
 	for _, m := range doc.Media {

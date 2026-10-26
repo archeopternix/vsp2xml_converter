@@ -10,6 +10,10 @@ import (
 	"github.com/archeopternix/vsp2xml/internal/project"
 )
 
+// parseV9 implements the layout inferred from Marco_2006_BadKleinkirchheim.VSP;
+// that sample is not bundled. V9 has five groups, full uint32 timing slots and
+// 36-byte counted entries, unlike V25. See section 9 of the format specification.
+// Accepted clips use verified model confidence, not independently verified playback.
 func parseV9(path string, size int64, b []byte) (project.Document, error) {
 	if len(b) < 0x5B3 || !bytes.Equal(b[:5], []byte("\x049.00")) {
 		return project.Document{}, fmt.Errorf("invalid or truncated VSP 9.00 header")
@@ -157,6 +161,8 @@ func parseV9(path string, size int64, b []byte) (project.Document, error) {
 	return doc, nil
 }
 
+// v9NextGroup preserves opaque image/title payloads only when exactly one next
+// group matches the observed footer and record checks. It does not decode titles.
 func v9NextGroup(b []byte, start, group int) (int, error) {
 	found := -1
 	for t := start + 4; t+8 <= len(b); t++ {
