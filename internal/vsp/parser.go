@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/archeopternix/vsp2xml/internal/cfb"
@@ -74,8 +75,19 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 	mediaIndices := map[string]int{}
 	trackIndices := map[int]int{}
 	var timelineEnd project.Frame
+	var transitions []removedTransition
 	for _, record := range records {
 		r, e := record.start, record.end
+		if binary.LittleEndian.Uint32(contents[r:]) == 64 {
+			transitions = append(transitions, removedTransition{
+				Offset: r, GroupOffset: record.groupOffset, TrackName: record.trackName,
+				TimelineIn: project.Frame(binary.LittleEndian.Uint32(contents[r+4:])),
+				Duration:   project.Frame(binary.LittleEndian.Uint32(contents[r+16:])),
+				Data:       contents[r:record.recordEnd],
+			})
+			continue
+		}
+		descriptor := e + record.descriptorExtra
 		if record.prefixExtra != 0 {
 			doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_UNEXPORTED_EFFECT", Severity: "warning",
 				Message: fmt.Sprintf("video record at 0x%04X: DeShAkE effect retained as raw data; effect omitted from XML", r)})
@@ -105,10 +117,10 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 			media.HasVideo = true
 			media.OriginalDuration = mediaLen
 			media.Video = &project.VideoInfo{
-				FrameRate:  project.Rational{Numerator: int64(binary.LittleEndian.Uint32(contents[e+0x20C:])), Denominator: 1000},
-				Width:      int(binary.LittleEndian.Uint16(contents[e+0x204:])),
-				Height:     int(binary.LittleEndian.Uint16(contents[e+0x206:])),
-				FrameCount: project.Frame(binary.LittleEndian.Uint32(contents[e+0x200:])),
+				FrameRate:  project.Rational{Numerator: int64(binary.LittleEndian.Uint32(contents[descriptor+0x20C:])), Denominator: 1000},
+				Width:      int(binary.LittleEndian.Uint16(contents[descriptor+0x204:])),
+				Height:     int(binary.LittleEndian.Uint16(contents[descriptor+0x206:])),
+				FrameCount: project.Frame(binary.LittleEndian.Uint32(contents[descriptor+0x200:])),
 			}
 		} else {
 			media.HasAudio = true
@@ -117,7 +129,7 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 			}
 		}
 		// Embedded audio metadata does not create a separate timeline clip.
-		if audio := audioInfo(contents, e, kind); audio != nil {
+		if audio := audioInfo(contents, descriptor, kind); audio != nil {
 			media.HasAudio, media.Audio = true, audio
 		}
 		trackIndex, found := trackIndices[record.group]
@@ -155,6 +167,12 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 			clip.RawFields["videoAudioDescriptorMeaning"] = "strongly_inferred"
 			clip.RawFields["precedingGapRawUInt32LE"] = binary.LittleEndian.Uint32(contents[r+0x166+record.prefixExtra:])
 			clip.RawFields["videoDescriptorMeaning"] = "strongly_inferred"
+			if record.descriptorExtra != 0 {
+				clip.RawFields["keyframeEntryCount"] = binary.LittleEndian.Uint32(contents[e+0x48:])
+				clip.RawFields["keyframeEntriesRaw"] = contents[e+0x4C : descriptor+0xD4]
+				doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_UNEXPORTED_KEYFRAMES", Severity: "warning",
+					Message: fmt.Sprintf("%s: three video keyframe entries retained as raw data; keyframe automation omitted from XML", clip.ID)})
+			}
 			if record.prefixExtra != 0 {
 				clip.RawFields["sourcePathLengthOffset"] = fmt.Sprintf("0x%04X", record.pathOffset)
 				clip.RawFields["extraPrefixBytes"] = record.prefixExtra
@@ -211,6 +229,12 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 			video.RawFields["audioSeparationMeaning"] = "strongly_inferred"
 		}
 	}
+	if len(transitions) != 0 {
+		if err := removeTransitions(&doc, transitions); err != nil {
+			return project.Document{}, err
+		}
+		doc.Raw["removedTransitions"] = transitions
+	}
 	doc.Raw["mediaPaths"] = paths
 	doc.Raw["timelineEndFrames"] = timelineEnd
 	if tc == "" {
@@ -222,6 +246,59 @@ func parse(path string, fileSize int64, contents []byte) (project.Document, erro
 	}
 	doc.SeparateCameraAudio()
 	return doc, nil
+}
+
+type removedTransition struct {
+	Offset      int           `json:"offset"`
+	GroupOffset int           `json:"groupOffset"`
+	TrackName   string        `json:"trackName"`
+	TimelineIn  project.Frame `json:"timelineIn"`
+	Duration    project.Frame `json:"duration"`
+	Data        []byte        `json:"data"`
+}
+
+func removeTransitions(doc *project.Document, transitions []removedTransition) error {
+	for _, transition := range transitions {
+		var indices []int
+		for i, clip := range doc.Clips {
+			if clip.Kind == "video" && clip.RawFields["groupOffset"] == transition.GroupOffset {
+				indices = append(indices, i)
+			}
+		}
+		slices.SortFunc(indices, func(a, b int) int {
+			return int(doc.Clips[a].Frames.TimelineIn - doc.Clips[b].Frames.TimelineIn)
+		})
+		message := fmt.Sprintf("transition at 0x%04X on track %q removed; gaps and later clip positions preserved", transition.Offset, transition.TrackName)
+		for i := 1; i < len(indices); i++ {
+			left, right := &doc.Clips[indices[i-1]], &doc.Clips[indices[i]]
+			overlap := left.Frames.TimelineOut - right.Frames.TimelineIn
+			if overlap <= 0 || transition.TimelineIn >= left.Frames.TimelineOut || transition.TimelineIn+transition.Duration <= right.Frames.TimelineIn {
+				continue
+			}
+			if transition.TimelineIn != right.Frames.TimelineIn || transition.Duration != overlap {
+				return fmt.Errorf("transition at 0x%04X does not match the adjacent video overlap", transition.Offset)
+			}
+			trimLeft, trimRight := overlap/2, overlap-overlap/2
+			if trimLeft >= left.Frames.Duration || trimRight >= right.Frames.Duration {
+				return fmt.Errorf("transition at 0x%04X would consume an entire video clip", transition.Offset)
+			}
+			for _, clip := range []*project.Clip{left, right} {
+				if _, exists := clip.RawFields["originalFramesBeforeTransitionRemoval"]; !exists {
+					clip.RawFields["originalFramesBeforeTransitionRemoval"] = clip.Frames
+				}
+			}
+			left.Frames.SourceOut -= trimLeft
+			left.Frames.TimelineOut -= trimLeft
+			left.Frames.Duration -= trimLeft
+			right.Frames.SourceIn += trimRight
+			right.Frames.TimelineIn += trimRight
+			right.Frames.Duration -= trimRight
+			message += fmt.Sprintf("; trimmed %s end by %d frames and %s start by %d frames", left.ID, trimLeft, right.ID, trimRight)
+			break
+		}
+		doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_REMOVED_TRANSITION", Severity: "warning", Message: message})
+	}
+	return nil
 }
 
 func read24(b []byte, off int) uint32 {
@@ -253,6 +330,7 @@ type mediaRecord struct {
 	path, trackName                           string
 	start, end, recordEnd, group, groupOffset int
 	pathOffset, prefixExtra                   int
+	descriptorExtra                           int
 	groupCode, groupCount                     uint32
 }
 
@@ -301,6 +379,21 @@ func mediaRecords(b []byte) ([]mediaRecord, []unsupportedTrackGroup, error) {
 			if r+0x184 > len(b) {
 				return nil, nil, fmt.Errorf("truncated clip record at 0x%04X", r)
 			}
+			if binary.LittleEndian.Uint32(b[r:]) == 64 {
+				// Only the observed V25 BWOUT layout has a verified boundary.
+				end := r + 0x227
+				if end > len(b) || binary.LittleEndian.Uint32(b[r+0x183:]) != 0x94 ||
+					!bytes.Contains(b[r+0x18B:end], []byte("BWOUT.VFX\x00")) ||
+					binary.LittleEndian.Uint32(b[r+16:]) == 0 {
+					return nil, nil, fmt.Errorf("unsupported or truncated transition layout at 0x%04X", r)
+				}
+				records = append(records, mediaRecord{start: r, recordEnd: end, group: group, groupOffset: t, groupCode: code, groupCount: count})
+				r = end
+				continue
+			}
+			if recordType := binary.LittleEndian.Uint32(b[r:]); recordType != 1 && recordType != 2 {
+				return nil, nil, fmt.Errorf("unsupported clip record type %d at 0x%04X", recordType, r)
+			}
 			pathOffset, extra := r+0x183, 0
 			// Observed V25 variant: one DeShAkE block extends the common
 			// prefix by 383 bytes. Other effect layouts remain unsupported.
@@ -322,17 +415,29 @@ func mediaRecords(b []byte) ([]mediaRecord, []unsupportedTrackGroup, error) {
 			if !windowsSourcePath(path) {
 				return nil, nil, fmt.Errorf("unsupported source path layout at 0x%04X (length byte at 0x%04X)", r, pathOffset)
 			}
-			end := 0
+			end, descriptorExtra := 0, 0
 			switch binary.LittleEndian.Uint32(b[r:]) {
 			case 1:
 				end = e + 0x32E
 				if end > len(b) {
 					return nil, nil, fmt.Errorf("truncated video record at 0x%04X", r)
 				}
-				if binary.LittleEndian.Uint32(b[e+0x48:]) != 2 {
-					return nil, nil, fmt.Errorf("unsupported video record layout at 0x%04X", r)
+				entries := binary.LittleEndian.Uint32(b[e+0x48:])
+				if entries != 2 && entries != 3 {
+					return nil, nil, fmt.Errorf("unsupported video record layout at 0x%04X: keyframe entry count %d", r, entries)
 				}
-				if extra != 0 && (e+0xEC+length >= end || !bytes.Equal(b[e+0xEC:e+0xEC+length], []byte(path)) || b[e+0xEC+length] != 0) {
+				// The observed third keyframe entry shifts the source descriptor
+				// and record end by one 68-byte entry, without changing clip timing.
+				descriptorExtra = (int(entries) - 2) * 0x44
+				end += descriptorExtra
+				if end > len(b) {
+					return nil, nil, fmt.Errorf("truncated video keyframe record at 0x%04X", r)
+				}
+				descriptor := e + descriptorExtra
+				if descriptorExtra != 0 && binary.LittleEndian.Uint32(b[descriptor+0xE8:]) != 0x174 {
+					return nil, nil, fmt.Errorf("unsupported video source descriptor at 0x%04X", r)
+				}
+				if (extra != 0 || descriptorExtra != 0) && (descriptor+0xEC+length >= end || !bytes.Equal(b[descriptor+0xEC:descriptor+0xEC+length], []byte(path)) || b[descriptor+0xEC+length] != 0) {
 					return nil, nil, fmt.Errorf("unverified extended video descriptor at 0x%04X", r)
 				}
 			case 2:
@@ -350,7 +455,8 @@ func mediaRecords(b []byte) ([]mediaRecord, []unsupportedTrackGroup, error) {
 			}
 			records = append(records, mediaRecord{
 				path: path, start: r, end: e, recordEnd: end, pathOffset: pathOffset, prefixExtra: extra,
-				group: group, groupOffset: t, groupCode: code, groupCount: count,
+				descriptorExtra: descriptorExtra,
+				group:           group, groupOffset: t, groupCode: code, groupCount: count,
 			})
 			r = end
 		}

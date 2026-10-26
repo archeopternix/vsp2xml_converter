@@ -18,11 +18,17 @@ The parser reads the OLE/CFB `Contents` stream and produces a generic JSON docum
 
 The parser targets the `V25.00` layout documented in [VSP_Documentation.md](docs/VSP_Documentation.md) using the original 34 supplied projects and the additional `2022 Ostern Ingolstadt.VSP` project. It follows the 61 stored track groups and their clip counts, including empty groups. Each counted video or audio record supplies its own source path, source range and absolute timeline position. Only occupied supported groups appear in JSON tracks, with their stored names and separate track indices; numeric VSP group and clip-track codes are retained in raw fields. Repeated source paths share a media entry. Empty projects have empty media, track and clip arrays.
 
-The supported cuts include multiple clips on one track, gaps, two overlay tracks, language and Music1 audio, independently moved separated audio, and removal of a middle video clip. Video record lengths depend on path length; audio record lengths also depend on their stored 68-byte entry count. Record traversal retains only the counted records. Effects, transitions, speed changes and audio/video link reconstruction remain outside the supported scope. Enhanced-media replacement and additional VSP layouts are planned for later phases.
+The supported cuts include multiple clips on one track, gaps, two overlay tracks, language and Music1 audio, independently moved separated audio, and removal of a middle video clip. Video record lengths depend on path length; audio record lengths also depend on their stored 68-byte entry count. Record traversal retains only the counted records. Effects, speed changes and audio/video link reconstruction remain outside the supported scope. Supported transitions are removed as described below. Enhanced-media replacement and additional VSP layouts are planned for later phases.
 
 The observed single `DeShAkE` prefix variant in the Ingolstadt project is supported for reading cuts; its full prefix is preserved as base64 in `clip.rawFields.effectPrefixRaw`. The effect is omitted from XML with `W_UNEXPORTED_EFFECT`, while the underlying media clip and its timing are retained. Populated title groups are preserved as opaque base64 data in `raw.unsupportedTrackGroups` when a unique matching footer and the following group can be identified. Their title contents are omitted from XML with `W_UNSUPPORTED_TRACK_GROUP`, without shifting later clips. These intentional effect and title omissions are allowed under `--strict`, including when exporting from JSON; warnings remain on stderr and in the XML sequence note. Missing or ambiguous boundaries remain errors. Other effect layouts are not covered by this variant.
 
 The Ingolstadt project yields 14 video clips and four music clips, sharing ten media sources. Its header specifies 59.999 fps and timecode `00:01:20:10` (4810 nominal frames), but stored cut positions end at 2410. Their timebase is unresolved: JSON retains both values with `W_DURATION_MISMATCH`, and XML still uses the header rate. Consequently this project's XML timing is not yet validated; it must not be treated as a faithful timeline conversion.
+
+V25 video records with two or three 68-byte keyframe entries are supported. Three-entry records retain their keyframe data in JSON and report `W_UNEXPORTED_KEYFRAMES`; XML preserves the cuts but omits keyframe automation. Other entry counts remain unsupported.
+
+The observed V25 type-64 `BWOUT.VFX` transition layout is removed with `W_REMOVED_TRANSITION`. When its timing matches an overlap between adjacent videos, half the overlap is trimmed from the outgoing video's end and the remainder from the incoming video's start (the incoming video loses the extra frame for odd overlaps). Source ranges and generated camera audio follow these trims; independent audio, gaps, later clip positions and project duration are preserved. Transition payloads remain in `raw.removedTransitions`, and adjusted clips retain `rawFields.originalFramesBeforeTransitionRemoval`. Unknown transition layouts, mismatched overlaps and trims that would consume an entire clip are rejected. JSON stores the adjusted cuts, so subsequent XML conversion does not trim them again. These cuts are intended for manual adjustment and review.
+
+In `2014 Halloween.VSP`, the 30-frame overlap becomes a cut at frame 568 after trimming 15 frames from each video. Normal XML export still omits clip 2 because its 196-frame source range exceeds its stored 195-frame media duration; `--strict` rejects that separate inconsistency.
 
 ## Requirements
 
@@ -48,6 +54,19 @@ It creates `bin/vsp2xml.exe`. On Windows, you can also build and run it in Power
 go build -o bin/vsp2xml.exe ./cmd/vsp2xml
 .\bin\vsp2xml.exe version
 ```
+
+## Deployment (Windows)
+
+Run the PowerShell script to build a stripped executable into `bin`, or specify a destination folder:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy.ps1 -Destination 'C:\Tools\vsp2xml'
+```
+
+The script requires Go 1.27 or newer and works from any working directory. Relative destinations are resolved from the current working directory. An existing `vsp2xml.exe` in the destination is replaced. Copy the executable to another Windows machine to run it without installing Go.
+
+## Conversion options
 
 Without `-o`, inspect the input and print JSON to stdout:
 
