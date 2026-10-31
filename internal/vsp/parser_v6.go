@@ -8,7 +8,7 @@ import (
 	"github.com/archeopternix/vsp2xml/internal/project"
 )
 
-// parseV6 follows the compact records observed in Italien2003.VSP. Timing
+// parseV6 follows the compact records observed in Italien2003.VSP and Canada2004.VSP. Timing
 // interpretation is inferred from source bounds and the contiguous video edits;
 // playback against the original media has not been independently verified.
 func parseV6(path string, size int64, b []byte) (project.Document, error) {
@@ -27,6 +27,7 @@ func parseV6(path string, size int64, b []byte) (project.Document, error) {
 	mediaIndices := map[string]int{}
 	var paths []string
 	var unsupported []unsupportedTrackGroup
+	var transitions []removedTransition
 	var timelineEnd project.Frame
 	t := 0x545
 	for group, name := range []string{"Video", "Overlay", "Title", "Voice", "Music"} {
@@ -46,7 +47,27 @@ func parseV6(path string, size int64, b []byte) (project.Document, error) {
 			doc.Tracks = append(doc.Tracks, project.Track{Index: trackIndex, Name: name, Kind: kind})
 		}
 		for range count {
-			if r+0x98 > len(b) || binary.LittleEndian.Uint32(b[r:]) != recordType || binary.LittleEndian.Uint32(b[r+0x14:]) != uint32(group) {
+			if r+0x98 > len(b) {
+				return project.Document{}, fmt.Errorf("unsupported VSP 6.01 %s record at 0x%04X", name, r)
+			}
+			typ := binary.LittleEndian.Uint32(b[r:])
+			if group < 2 && typ == 64 {
+				// The observed BOARD transition has a fixed 0x94-byte payload.
+				end := r + 0x12C
+				if end > len(b) || binary.LittleEndian.Uint32(b[r+0x14:]) != uint32(group) ||
+					binary.LittleEndian.Uint32(b[r+0x94:]) != 0x94 ||
+					!bytes.Equal(b[r+0xB0:r+0xBA], []byte("BOARD.VFX\x00")) ||
+					binary.LittleEndian.Uint32(b[r+16:]) == 0 {
+					return project.Document{}, fmt.Errorf("unsupported VSP 6.01 transition at 0x%04X", r)
+				}
+				transitions = append(transitions, removedTransition{Offset: r, GroupOffset: t, TrackName: name,
+					TimelineIn: project.Frame(binary.LittleEndian.Uint32(b[r+4:])),
+					Duration:   project.Frame(binary.LittleEndian.Uint32(b[r+16:])), Data: b[r:end]})
+				r = end
+				continue
+			}
+			still := group < 2 && typ == 4
+			if (typ != recordType && !still) || binary.LittleEndian.Uint32(b[r+0x14:]) != uint32(group) {
 				return project.Document{}, fmt.Errorf("unsupported VSP 6.01 %s record at 0x%04X", name, r)
 			}
 			if group == 2 {
@@ -61,6 +82,13 @@ func parseV6(path string, size int64, b []byte) (project.Document, error) {
 			p := r + 0x94
 			e := p + 1 + int(b[p])
 			tail := 0x20
+			if still {
+				// BMP descriptors store a double, a counted format name and three uint32 slots.
+				if e+0x23 > len(b) || !bytes.Equal(b[e+8:e+23], []byte("\x0eWindows Bitmap")) {
+					return project.Document{}, fmt.Errorf("unsupported VSP 6.01 image descriptor at 0x%04X", e)
+				}
+				tail = 0x23
+			}
 			if kind == "audio" {
 				tail = 0x2E
 			}
@@ -79,7 +107,10 @@ func parseV6(path string, size int64, b []byte) (project.Document, error) {
 			media.OriginalDuration = project.Frame(binary.LittleEndian.Uint32(b[r+12:]))
 			if kind == "video" {
 				// Like V9, camera clips assume source audio; its format is unknown.
-				media.HasVideo, media.HasAudio = true, true
+				media.HasVideo = true
+				if !still {
+					media.HasAudio = true
+				}
 			} else {
 				media.HasAudio = true
 				media.Audio = legacyAudioInfo(b[e:])
@@ -93,7 +124,7 @@ func parseV6(path string, size int64, b []byte) (project.Document, error) {
 			clip := project.Clip{ID: fmt.Sprintf("clip-%d", len(doc.Clips)+1), MediaID: media.ID, Kind: kind,
 				TrackIndex: trackIndex, TrackName: name, Confidence: "verified", ParserRecordOffset: int64(r),
 				Frames: newFrames(sourceIn, timelineIn, duration),
-				RawFields: map[string]any{"groupCode": group, "groupOffset": t, "groupClipCount": count,
+				RawFields: map[string]any{"groupCode": group, "groupOffset": t, "groupClipCount": count, "recordType": typ,
 					"recordSizeBytes": e + tail - r, "sourcePathLengthOffset": fmt.Sprintf("0x%04X", p),
 					"timingMeaning": "strongly_inferred_v6_uint32_frames", "recordRaw": b[r : e+tail]},
 			}
@@ -115,6 +146,12 @@ func parseV6(path string, size int64, b []byte) (project.Document, error) {
 		}
 		// V6 groups follow one another directly, without V9 transition footers.
 		t = r
+	}
+	if len(transitions) != 0 {
+		if err := removeTransitions(&doc, transitions); err != nil {
+			return project.Document{}, err
+		}
+		doc.Raw["removedTransitions"] = transitions
 	}
 	doc.Raw["mediaPaths"], doc.Raw["timelineEndFrames"] = paths, timelineEnd
 	if len(unsupported) != 0 {

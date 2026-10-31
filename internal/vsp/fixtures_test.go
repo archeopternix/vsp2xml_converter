@@ -20,6 +20,7 @@ func TestProjectFixtures(t *testing.T) {
 		duration, end       project.Frame
 	}{
 		{"V6/Italien2003", "Italien2003", "6.01", 25000, 43, 47, 6547, 6544},
+		{"V6/Canada2004Images", "Canada2004", "6.01", 25000, 31, 60, 6782, 6782},
 		{"V9/Marco2006BadKleinkirchheim", "Marco_2006_BadKleinkirchheim", "9.00", 25000, 75, 78, 9975, 9975},
 		{"V25/2022OsternIngolstadt", "2022 Ostern Ingolstadt", "25.00", 59999, 10, 18, 4810, 2410},
 		{"V25/2014Halloween", "2014 Halloween", "25.00", 29715, 7, 8, 1629, 1629},
@@ -138,6 +139,13 @@ func checkFixtureDetails(t *testing.T, file string, doc project.Document, clips 
 	var width, height, unsupported int
 	warnings := map[string]int{}
 	switch file {
+	case "Canada2004":
+		first, last = project.Frames{Duration: 95, SourceIn: 0, SourceOut: 95, TimelineIn: 0, TimelineOut: 95}, project.Frames{Duration: 858, SourceIn: 0, SourceOut: 858, TimelineIn: 5357, TimelineOut: 6215}
+		paths = []string{`d:\video\camcorder\heliskiing2004\uvs040414-001-9.AVI`}
+		tracks = []string{"Video", "Voice", "Music"}
+		width, height, unsupported = 720, 576, 1
+		warnings = map[string]int{"W_UNSUPPORTED_TRACK_GROUP": 1, "W_REMOVED_TRANSITION": 1}
+		checkCanadaImages(t, doc, clips)
 	case "Italien2003":
 		first, last = project.Frames{Duration: 164, SourceIn: 0, SourceOut: 164, TimelineIn: 0, TimelineOut: 164}, project.Frames{Duration: 2454, SourceIn: 0, SourceOut: 2454, TimelineIn: 3960, TimelineOut: 6414}
 		paths = []string{`c:\video\camcorder\italien2003\uvs030722-001-61.AVI`}
@@ -224,6 +232,72 @@ func checkFixtureDetails(t *testing.T, file string, doc project.Document, clips 
 		if clips[2].Frames.TimelineOut != clips[3].Frames.TimelineIn {
 			t.Error("transition removal left overlap/gap")
 		}
+	}
+}
+
+func checkCanadaImages(t *testing.T, doc project.Document, clips []project.Clip) {
+	t.Helper()
+	images := []struct {
+		index, offset int
+		path          string
+		frames        project.Frames
+	}{
+		{1, 0x0637, `D:\Video\CamCorder\HeliSkiing2004\uvs040415-001.BMP`, project.Frames{Duration: 28, SourceIn: 0, SourceOut: 28, TimelineIn: 95, TimelineOut: 123}},
+		{24, 0x1B47, `D:\Video\CamCorder\HeliSkiing2004\uvs040415-002.BMP`, project.Frames{Duration: 28, SourceIn: 0, SourceOut: 28, TimelineIn: 2236, TimelineOut: 2264}},
+		{51, 0x351A, `D:\Video\CamCorder\HeliSkiing2004\uvs040415-003.BMP`, project.Frames{Duration: 15, SourceIn: 0, SourceOut: 15, TimelineIn: 6530, TimelineOut: 6545}},
+		{53, 0x36EF, `D:\Video\CamCorder\HeliSkiing2004\uvs040415-004.BMP`, project.Frames{Duration: 11, SourceIn: 0, SourceOut: 11, TimelineIn: 6570, TimelineOut: 6581}},
+	}
+	media := map[string]project.Media{}
+	imageCount := 0
+	for _, m := range doc.Media {
+		media[m.ID] = m
+		if m.OriginalExtension == ".bmp" {
+			imageCount++
+		}
+	}
+	if imageCount != len(images) {
+		t.Fatalf("BMP media count = %d, want %d", imageCount, len(images))
+	}
+	doc.SeparateCameraAudio()
+	derived := map[string]bool{}
+	for _, clip := range doc.Clips {
+		if clip.DerivedFromClipID != "" {
+			derived[clip.DerivedFromClipID] = true
+		}
+	}
+	for _, want := range images {
+		clip := clips[want.index]
+		m := media[clip.MediaID]
+		if m.OriginalPath != want.path || !m.HasVideo || m.HasAudio {
+			t.Errorf("%s image media = %+v", clip.ID, m)
+		}
+		if clip.Kind != "video" || clip.TrackName != "Video" || clip.ParserRecordOffset != int64(want.offset) || clip.Frames != want.frames {
+			t.Errorf("%s image offset/frames = 0x%04X/%+v, want 0x%04X/%+v", clip.ID, clip.ParserRecordOffset, clip.Frames, want.offset, want.frames)
+		}
+		if clips[want.index+1].Frames.TimelineIn != want.frames.TimelineOut {
+			t.Errorf("%s image descriptor shifted the following video", clip.ID)
+		}
+		if derived[clip.ID] {
+			t.Errorf("%s image generated camera audio", clip.ID)
+		}
+	}
+	if !derived[clips[0].ID] {
+		t.Error("camera video did not generate audio")
+	}
+	checkReferences(t, doc)
+	removed, ok := doc.Raw["removedTransitions"].([]removedTransition)
+	if !ok || len(removed) != 1 || removed[0].Offset != 0x2E7E || removed[0].Duration != 25 || !bytes.Contains(removed[0].Data, []byte("BOARD.VFX\x00")) {
+		t.Fatalf("removed transition = %v", doc.Raw["removedTransitions"])
+	}
+	for i, trim := range []project.Frame{12, 13} {
+		clip := clips[44+i]
+		original, ok := clip.RawFields["originalFramesBeforeTransitionRemoval"].(project.Frames)
+		if !ok || original.Duration-clip.Frames.Duration != trim {
+			t.Errorf("%s transition trim changed", clip.ID)
+		}
+	}
+	if clips[44].Frames.TimelineOut != 5583 || clips[45].Frames.TimelineIn != 5583 {
+		t.Error("transition cut moved from frame 5583")
 	}
 }
 
