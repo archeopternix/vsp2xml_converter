@@ -4,14 +4,12 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"path/filepath"
-	"strings"
 
 	"github.com/archeopternix/vsp2xml/internal/project"
 )
 
 // parseV9 implements the layout inferred from Marco_2006_BadKleinkirchheim.VSP;
-// that sample is not bundled. V9 has five groups, full uint32 timing slots and
+// retained in testdata. V9 has five groups, full uint32 timing slots and
 // 36-byte counted entries, unlike V25. See section 9 of the format specification.
 // Accepted clips use verified model confidence, not independently verified playback.
 func parseV9(path string, size int64, b []byte) (project.Document, error) {
@@ -23,15 +21,10 @@ func parseV9(path string, size int64, b []byte) (project.Document, error) {
 	if fps.Numerator == 0 || tc == "" {
 		return project.Document{}, fmt.Errorf("invalid VSP 9.00 project frame rate or timecode")
 	}
-	doc := project.Document{
-		SchemaVersion: "1.0",
-		Source:        project.Source{FilePath: path, FileName: filepath.Base(path), SizeBytes: size, VSPVersion: "9.00"},
-		Project: project.Project{Name: projectName(b, filepath.Base(path)), FrameRate: fps,
-			DurationFrames: project.Frame(tcFrames(tc, fps)), DurationTimecode: tc,
-			Width: int(binary.LittleEndian.Uint16(b[0x43:])), Height: int(binary.LittleEndian.Uint16(b[0x45:]))},
-		Media: []project.Media{}, Tracks: []project.Track{}, Clips: []project.Clip{},
-		Raw: map[string]any{"contentsSizeBytes": len(b)},
-	}
+	doc := newDocument(path, size, "9.00", b, project.Project{
+		FrameRate: fps, DurationTimecode: tc,
+		Width: int(binary.LittleEndian.Uint16(b[0x43:])), Height: int(binary.LittleEndian.Uint16(b[0x45:])),
+	})
 	mediaIndices := map[string]int{}
 	var paths []string
 	var unsupported []unsupportedTrackGroup
@@ -81,7 +74,7 @@ func parseV9(path string, size int64, b []byte) (project.Document, error) {
 				return project.Document{}, fmt.Errorf("truncated VSP 9.00 source path at 0x%04X", r)
 			}
 			e := p + 1 + int(b[p])
-			sourcePath := decodeV9Text(b[p+1 : e])
+			sourcePath := decodeLegacyText(b[p+1 : e])
 			if !windowsSourcePath(sourcePath) {
 				return project.Document{}, fmt.Errorf("unsupported VSP 9.00 source path at 0x%04X", p)
 			}
@@ -97,14 +90,9 @@ func parseV9(path string, size int64, b []byte) (project.Document, error) {
 			if end > uint64(len(b)) {
 				return project.Document{}, fmt.Errorf("truncated VSP 9.00 keyframe entries at 0x%04X", e)
 			}
-			key := strings.ToLower(sourcePath)
-			index, exists := mediaIndices[key]
-			if !exists {
-				index = len(doc.Media)
-				mediaIndices[key] = index
+			index, added := registerMedia(&doc, mediaIndices, sourcePath)
+			if added {
 				paths = append(paths, sourcePath)
-				doc.Media = append(doc.Media, project.Media{ID: fmt.Sprintf("media-%d", index+1), OriginalPath: sourcePath,
-					OriginalName: filepath.Base(strings.ReplaceAll(sourcePath, "\\", "/")), OriginalExtension: strings.ToLower(filepath.Ext(sourcePath))})
 			}
 			media := &doc.Media[index]
 			media.OriginalDuration = project.Frame(binary.LittleEndian.Uint32(b[r+12:]))
@@ -113,7 +101,7 @@ func parseV9(path string, size int64, b []byte) (project.Document, error) {
 				media.HasVideo, media.HasAudio = true, true
 			} else {
 				media.HasAudio = true
-				media.Audio = v9AudioInfo(b[e:])
+				media.Audio = legacyAudioInfo(b[e:])
 			}
 			timelineIn := project.Frame(binary.LittleEndian.Uint32(b[r+4:]))
 			sourceIn := project.Frame(binary.LittleEndian.Uint32(b[r+8:]))
@@ -123,8 +111,7 @@ func parseV9(path string, size int64, b []byte) (project.Document, error) {
 			}
 			clip := project.Clip{ID: fmt.Sprintf("clip-%d", len(doc.Clips)+1), MediaID: media.ID, Kind: kind,
 				TrackIndex: trackIndex, TrackName: name, Confidence: "verified", ParserRecordOffset: int64(r),
-				Frames: project.Frames{Duration: duration, SourceIn: sourceIn, SourceOut: sourceIn + duration,
-					TimelineIn: timelineIn, TimelineOut: timelineIn + duration},
+				Frames: newFrames(sourceIn, timelineIn, duration),
 				RawFields: map[string]any{"groupCode": group, "groupOffset": t, "groupClipCount": count,
 					"recordSizeBytes": int(end) - r, "sourcePathLengthOffset": fmt.Sprintf("0x%04X", p),
 					"keyframeEntryCount": entries, "timingMeaning": "strongly_inferred_v9_uint32_frames"},
@@ -155,8 +142,7 @@ func parseV9(path string, size int64, b []byte) (project.Document, error) {
 		doc.Raw["unsupportedTrackGroups"] = unsupported
 	}
 	if doc.Project.DurationFrames != timelineEnd {
-		doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_DURATION_MISMATCH", Severity: "warning",
-			Message: fmt.Sprintf("header duration is %d frames, parsed clip duration is %d frames", doc.Project.DurationFrames, timelineEnd)})
+		warnDurationMismatch(&doc, timelineEnd)
 	}
 	return doc, nil
 }
@@ -193,34 +179,4 @@ func v9NextGroup(b []byte, start, group int) (int, error) {
 		return 0, fmt.Errorf("unsupported VSP 9.00 track boundary after 0x%04X", start)
 	}
 	return found, nil
-}
-
-func decodeV9Text(b []byte) string {
-	// V9 paths in the supplied project use Windows-1252, including accented names.
-	controls := []rune("€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ")
-	var result strings.Builder
-	for _, c := range b {
-		r := rune(c)
-		if c >= 0x80 && c < 0xA0 {
-			r = controls[c-0x80]
-		}
-		result.WriteRune(r)
-	}
-	return result.String()
-}
-
-func v9AudioInfo(b []byte) *project.AudioInfo {
-	a := &project.AudioInfo{
-		Channels:      int(binary.LittleEndian.Uint16(b[0x1E:])),
-		SampleRate:    int(binary.LittleEndian.Uint32(b[0x20:])),
-		PCMByteRate:   int(binary.LittleEndian.Uint32(b[0x24:])),
-		BitsPerSample: int(binary.LittleEndian.Uint16(b[0x2A:])),
-	}
-	// The V9 compressed-audio descriptor stores no decoded PCM block alignment.
-	a.BlockAlign = a.Channels * a.BitsPerSample / 8
-	if a.Channels < 1 || a.Channels > 8 || a.SampleRate < 8000 || a.SampleRate > 384000 ||
-		a.BitsPerSample < 1 || a.BitsPerSample > 64 || a.BitsPerSample%8 != 0 || a.PCMByteRate != a.SampleRate*a.BlockAlign {
-		return nil
-	}
-	return a
 }

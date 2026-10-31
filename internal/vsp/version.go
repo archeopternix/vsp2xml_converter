@@ -2,11 +2,9 @@ package vsp
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 
-	"github.com/archeopternix/vsp2xml/internal/cfb"
 	"github.com/archeopternix/vsp2xml/internal/project"
 )
 
@@ -19,6 +17,10 @@ func GetVSPVersion(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return vspVersion(b)
+}
+
+func vspVersion(b []byte) (string, error) {
 	if len(b) < 2 || int(b[0])+1 > len(b) {
 		return "", fmt.Errorf("missing or truncated VSP version header")
 	}
@@ -31,36 +33,22 @@ func GetVSPVersion(path string) (string, error) {
 
 // ParseVersionedFile selects exactly one parser using the stored VSP version.
 func ParseVersionedFile(path string) (project.Document, error) {
-	version, err := GetVSPVersion(path)
+	b, size, err := readVSPContents(path)
+	if err != nil {
+		return project.Document{}, fmt.Errorf("detect VSP version: %w", err)
+	}
+	version, err := vspVersion(b)
 	if err != nil {
 		return project.Document{}, fmt.Errorf("detect VSP version: %w", err)
 	}
 	switch version {
 	case "25.00":
-		return ParseFile(path)
+		return parseV25(path, size, b)
+	case "6.01":
+		return parseV6(path, size, b)
 	case "9.00":
-		b, size, err := readVSPContents(path)
-		if err != nil {
-			return project.Document{}, err
-		}
 		return parseV9(path, size, b)
 	default:
-		return project.Document{}, fmt.Errorf("unsupported VSP version %q; supported versions: 25.00, 9.00", version)
+		return project.Document{}, fmt.Errorf("unsupported VSP version %q; supported versions: 25.00, 9.00, 6.01", version)
 	}
-}
-
-func readVSPContents(path string) ([]byte, int64, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, 0, fmt.Errorf("read VSP: %w", err)
-	}
-	r, err := cfb.Open(data)
-	if err != nil {
-		return nil, 0, fmt.Errorf("open VSP container: %w", err)
-	}
-	b, err := r.Stream("Contents")
-	if err != nil {
-		return nil, 0, fmt.Errorf("read VSP Contents: %w", err)
-	}
-	return b, int64(len(data)), nil
 }

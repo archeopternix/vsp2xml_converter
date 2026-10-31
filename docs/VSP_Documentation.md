@@ -34,7 +34,7 @@ Die ursprünglichen acht Dateien enthalten die ASCII-Kennung `V25.00`, einen CFB
 | `AudioM4A.VSP` | 11371 | 29970 | 29,970 | `AudioM4A.VSP` |
 | `AudioMP3.VSP` | 11382 | 29970 | 29,970 | `AudioMP4.VSP` |
 
-Die Dateien befinden sich im Verzeichnis `test/`. Ihre Namen sind Belegbezeichnungen und keine Formatkennungen.
+Die Dateien befinden sich im Verzeichnis `internal/vsp/testdata/`. Ihre Namen sind Belegbezeichnungen und keine Formatkennungen.
 
 ### 1.2 Neue Schnittvarianten und tatsächlich gespeicherte Zustände
 
@@ -618,7 +618,7 @@ Die vorstehenden Aussagen beschreiben das `V25.00`-Korpus und dessen nachgewiese
 
 ### 9.1 Geltungsbereich und Nachweisstand
 
-Der separate Parser in `internal/vsp/parser_v9.go` basiert auf dem zuvor analysierten Projekt `Marco_2006_BadKleinkirchheim.VSP`. Diese Datei ist im aktuellen Repository nicht enthalten. Die nachfolgenden Offsets und Bedingungen beschreiben die implementierte Interpretation; sie wurden bei dieser Dokumentationsaktualisierung nicht erneut am Binärbeleg geprüft. Daher erhalten V9-Feldbedeutungen hier höchstens STRONGLY INFERRED. Parserprüfungen sind keine unabhängigen Formatnachweise und keine allgemeine Definition aller V9-Projekte.
+Der separate Parser in `internal/vsp/parser_v9.go` basiert auf dem zuvor analysierten Projekt `Marco_2006_BadKleinkirchheim.VSP`. Diese Datei liegt als Regressionstest unter `internal/vsp/testdata/`. Die nachfolgenden Offsets und Bedingungen beschreiben die implementierte Interpretation; sie wurden bei dieser Dokumentationsaktualisierung nicht erneut am Binärbeleg geprüft. Daher erhalten V9-Feldbedeutungen hier höchstens STRONGLY INFERRED. Parserprüfungen sind keine unabhängigen Formatnachweise und keine allgemeine Definition aller V9-Projekte.
 
 Der bisher dokumentierte Beispielstand nennt 25 fps, 720 × 576 Pixel, 9975 Projektframes, 72 Video- und sechs Audioverwendungen in Video, Voice und Music sowie 75 verschiedene Medienquellen. Diese Zahlen bezeichnen geparste VSP-Verwendungen vor der Ableitung zusätzlicher Kamera-Audioclips durch die CLI. Vier Videoverwendungen besitzen den erkannten `uvColAdj`-Präfix. Andere V9-Konstellationen und die tatsächliche Wiedergabe mit Originalmedien sind nicht validiert.
 

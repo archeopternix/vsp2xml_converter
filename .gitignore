@@ -9,6 +9,7 @@
 # Generated reports
 *.fcpxml
 /test/*.json
+/internal/vsp/testdata/*.json
 
 # Go tooling
 coverage.out

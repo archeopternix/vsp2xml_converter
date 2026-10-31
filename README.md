@@ -4,9 +4,11 @@ A small Go CLI for reading VideoStudio `.VSP` projects and exporting generic JSO
 
 ## Supported projects
 
-The CLI detects the stored version before parsing tracks and selects either the existing `V25.00` parser or a separate `9.00` parser. Unsupported versions are reported with their version number. A parser error is returned directly; another version is never attempted. `GetVSPVersion(path)` returns the header version without a leading `V`.
+The CLI detects the stored version before parsing tracks and selects the corresponding `V25.00`, `9.00`, or `6.01` parser. Unsupported versions are reported with their version number. A parser error is returned directly; another version is never attempted. `GetVSPVersion(path)` returns the header version without a leading `V`.
 
-V9 support is based on the previously analyzed `Marco_2006_BadKleinkirchheim.VSP`: 25 fps, 720 × 576, 9975 frames, 72 video clips and six audio clips across Video, Voice and Music tracks, sharing 75 media sources. It reads Windows-1252 paths, source ranges, timeline positions, audio descriptors and variable keyframe counts. Four observed `uvColAdj` prefixes are preserved as raw data; their effects are omitted from XML. Overlay images and titles are also preserved as opaque track data and omitted with warnings. Unknown effect layouts, transitions and ambiguous track boundaries are rejected. V9 video media assumes source audio is present, so XML includes one matching source-audio element per video clip. Camera-audio channels and sample rates remain unset because video source descriptors are not decoded. Keyframe automation is not reconstructed. Regenerate older V9 JSON from VSP to obtain the source-audio flag. Accurate playback and import still require checking against the original media. Other V9 layouts are not yet validated. The V9 sample is not included in the current repository; its layout and implementation assumptions are described in [section 9 of the format specification](docs/VSP_Documentation.md#9-vsp-900-separates-versionslayout).
+V6.01 support is based on `Italien2003.VSP`: 25 fps, 720 × 576, 45 video clips and two audio clips sharing 43 media sources. Its compact records use full uint32 frame slots, a source path at record offset `0x94`, and video/audio descriptor sizes of `0x20`/`0x2E` bytes after the path. Five counted groups begin at `0x545` and follow directly without V9's transition footers. Title records use a uint32 payload length at `0x94`, followed by the payload and a four-byte tail; they are preserved as raw data and omitted from XML with a warning. Windows-1252 media paths and audio descriptors are read using the shared legacy helpers. Camera clips assume source audio. Timing is inferred from stored ranges and contiguous edits; playback remains unverified. The sample's header duration is 6547 frames while its parsed media timeline ends at 6544, producing a duration warning without rescaling. Other V6 layouts and effects remain unsupported; the sample is retained in `internal/vsp/testdata/`.
+
+V9 support is based on the previously analyzed `Marco_2006_BadKleinkirchheim.VSP`: 25 fps, 720 × 576, 9975 frames, 72 video clips and six audio clips across Video, Voice and Music tracks, sharing 75 media sources. It reads Windows-1252 paths, source ranges, timeline positions, audio descriptors and variable keyframe counts. Four observed `uvColAdj` prefixes are preserved as raw data; their effects are omitted from XML. Overlay images and titles are also preserved as opaque track data and omitted with warnings. Unknown effect layouts, transitions and ambiguous track boundaries are rejected. V9 video media assumes source audio is present, so XML includes one matching source-audio element per video clip. Camera-audio channels and sample rates remain unset because video source descriptors are not decoded. Keyframe automation is not reconstructed. Regenerate older V9 JSON from VSP to obtain the source-audio flag. Accurate playback and import still require checking against the original media. Other V9 layouts are not yet validated. The V9 sample is retained in `internal/vsp/testdata/`; its layout and implementation assumptions are described in [section 9 of the format specification](docs/VSP_Documentation.md#9-vsp-900-separates-versionslayout).
 
 ## Parsed data and limitations
 
@@ -41,14 +43,14 @@ In `2014 Halloween.VSP`, the 30-frame overlap becomes a cut at frame 568 after t
 ## Usage
 
 ```bash
-go run ./cmd/vsp2xml ./test/Test1.VSP -o Test1.json
+go run ./cmd/vsp2xml ./internal/vsp/testdata/Test1.VSP -o Test1.json
 ```
 
 Or build a binary:
 
 ```bash
 go build -o bin/vsp2xml ./cmd/vsp2xml
-bin/vsp2xml ./test/Test1.VSP -o Test1.json
+bin/vsp2xml ./internal/vsp/testdata/Test1.VSP -o Test1.json
 ```
 
 In VS Code, press **Ctrl+Shift+B** to run the default **Build Windows EXE** task.
@@ -75,13 +77,13 @@ The script requires Go 1.27 or newer and works from any working directory. Relat
 Without `-o`, inspect the input and print JSON to stdout:
 
 ```bash
-go run ./cmd/vsp2xml ./test/Test1.VSP
+go run ./cmd/vsp2xml ./internal/vsp/testdata/Test1.VSP
 ```
 
 If the media path saved in the VSP file is unavailable, search another directory by media file name:
 
 ```bash
-go run ./cmd/vsp2xml ./test/Test1.VSP --media-dir /path/to/media -o Test1.json
+go run ./cmd/vsp2xml ./internal/vsp/testdata/Test1.VSP --media-dir /path/to/media -o Test1.json
 ```
 
 The JSON keeps `originalPath` and adds `resolvedPath` when the file is found. When `--media-dir` is supplied, missing or ambiguous matches produce a warning. An existing original path takes precedence; otherwise the directory is searched recursively for exactly one case-insensitive full filename match, including its extension. Without `--media-dir`, unavailable original paths remain unchanged without a missing-file warning.
@@ -91,15 +93,15 @@ The JSON keeps `originalPath` and adds `resolvedPath` when the file is found. Wh
 Output files are always written in the input file's directory, even when the current working directory differs. Directory components in an output path are ignored; only its filename is used. Without `-o`, JSON analysis is printed to stdout and no output file is created. Input may be `.VSP` or a previously exported `.json` document. Replacing the input itself, including through a hard link or symlink, is rejected:
 
 ```bash
-bin/vsp2xml ./test/Test3.VSP -o json       # writes ./test/Test3.json
-bin/vsp2xml ./test/Test3.json -o fcpxml   # writes ./test/Test3.fcpxml
-bin/vsp2xml ./test/Test3.VSP -o edit.xml  # writes ./test/edit.xml
+bin/vsp2xml ./internal/vsp/testdata/Test3.VSP -o json       # writes ./internal/vsp/testdata/Test3.json
+bin/vsp2xml ./internal/vsp/testdata/Test3.json -o fcpxml   # writes ./internal/vsp/testdata/Test3.fcpxml
+bin/vsp2xml ./internal/vsp/testdata/Test3.VSP -o edit.xml  # writes ./internal/vsp/testdata/edit.xml
 ```
 
 XML exports video clips with source audio enabled and separate soundtracks, preserves integer-frame edit points as rational seconds, and uses resolved paths when available. Separate camera-audio records are intentionally omitted, including under `--strict`, because video source audio is already included. Timeline gaps are retained; overlapping clips on the same track are unsupported. Unconfirmed or unsupported clips are omitted with warnings on stderr and in the XML sequence note. `--strict` rejects those clips before writing the output:
 
 ```bash
-bin/vsp2xml ./test/Test4.VSP -o Test4.xml --strict
+bin/vsp2xml ./internal/vsp/testdata/Test4.VSP -o Test4.xml --strict
 ```
 
 ## JSON model and timing
@@ -137,6 +139,8 @@ VSP -> OLE/CFB Contents -> version-specific parser -> project.Document -> JSON /
 JSON -------------------------------------------> project.Document -> FCPXML
 ```
 
+`version.go` detects the version and dispatches using one loaded Contents stream. Each supported layout lives in `parser_v6.go`, `parser_v9.go`, or `parser_v25.go`; these files retain their header validation, counted record traversal, track boundaries, and timeline interpretation. Media references, tracks, and cuts are collected during record traversal. `parser.go` shares file loading, document and media construction, frame ranges, duration warnings, and legacy text/audio decoding. `ParseFile` remains the V25-only entry point. V25 derives camera audio before returning; V6/V9 leave that step to the caller, and the CLI applies it idempotently.
+
 Generic JSON is the inspection and interchange boundary between parsing and export. Direct VSP-to-XML conversion uses the same in-memory model without writing an intermediate JSON file. The XML exporter consumes model fields and never reads binary VSP offsets. JSON preserves decoded values and selected raw fields or opaque payloads; it is not a lossless copy of the entire VSP. CMX3600 EDL output is outside the project scope.
 
 The parsers validate the supported record layouts and boundaries before returning a document. V25 keeps both 24-bit timing values and full 32-bit slots; a nonzero upper byte produces `W_UNKNOWN_TIMING_WIDTH` and candidate confidence. V9 reads full 32-bit values with a strongly inferred timing interpretation. A header/timeline mismatch produces `W_DURATION_MISMATCH` without automatic rescaling.
@@ -171,9 +175,9 @@ internal/export/    Generic JSON and FCPXML writers
 
 ## Verification status
 
-The repository contains 35 V25 sample projects under `test/` and currently no Go test files. `go test ./...` therefore does not provide regression coverage. Build with `go build -o bin/vsp2xml ./cmd/vsp2xml`; use the CLI examples above to inspect individual samples and compare their output with the [format specification](docs/VSP_Documentation.md). The V9 sample is not bundled.
+Run `go test ./...` for parser unit tests and named regression cases covering all 38 projects in `internal/vsp/testdata/`: one V6, one V9, and 36 V25 files. The named real-project cases include `V6/Italien2003`, `V9/Marco2006BadKleinkirchheim`, `V25/2022OsternIngolstadt`, and `V25/2014Halloween`. Keep the original binary fixtures separate; a shared Go case table supplies expectations without combining or encoding the files.
 
-Future validation should cover trimmed and moved clips, separate audio, gaps and overlays, variable record lengths, preserved effects/titles, damaged or ambiguous boundaries, JSON-to-XML conversion and strict-mode omissions. Automated tests are added only when explicitly requested. XML structure and clip counts alone cannot establish correct playback timing or Resolve import compatibility; those require actual source media and an import check.
+The test-only factory in `internal/vsp/factory_test.go` builds version-specific Contents streams from project settings, track groups, media paths, and clip ranges. Add named scenarios in `parser_test.go`; use `layout_test.go` for version-specific boundaries and malformed records. Generated scenarios exercise exact timing, media deduplication, audio metadata, effects/keyframes, dispatch, and camera-audio derivation. Real projects additionally cover opaque titles/overlays and transition removal. Assertions pin supported behavior and selected observed regression values; generated bytes are not independent evidence of VideoStudio compatibility. Exporter validation, actual playback timing, and Resolve import remain separate work requiring the original media.
 
 ## License
 
