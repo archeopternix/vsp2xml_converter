@@ -1,6 +1,6 @@
 # vsp2xml
 
-A small Go CLI for reading VideoStudio `.VSP` projects and exporting generic JSON or FCPXML.
+A small Go CLI for reading VideoStudio `.VSP` and Premiere Elements `.prel` projects and exporting generic JSON or FCPXML.
 
 ## Supported projects
 
@@ -9,6 +9,21 @@ The CLI detects the stored version before parsing tracks and selects the corresp
 V6.01 support is based on `Italien2003.VSP`: 25 fps, 720 × 576, 45 video clips and two audio clips sharing 43 media sources. Its compact records use full uint32 frame slots, a source path at record offset `0x94`, and video/audio descriptor sizes of `0x20`/`0x2E` bytes after the path. Five counted groups begin at `0x545` and follow directly without V9's transition footers. Title records use a uint32 payload length at `0x94`, followed by the payload and a four-byte tail; they are preserved as raw data and omitted from XML with a warning. Windows-1252 media paths and audio descriptors are read using the shared legacy helpers. Camera clips assume source audio. Timing is inferred from stored ranges and contiguous edits; playback remains unverified. The sample's header duration is 6547 frames while its parsed media timeline ends at 6544, producing a duration warning without rescaling. The Canada2004 project additionally validates type-4 BMP stills with a `Windows Bitmap` descriptor; their cuts are retained without source audio. Its observed type-64 `BOARD.VFX` transition is retained as raw data and removed with `W_REMOVED_TRANSITION`, using the same overlap trimming as V25. FuerteHotel2005 additionally validates the same fixed-size transition layout for `PUSH.VFX`, which is removed using the same overlap trimming. Other V6 image descriptors, transition layouts and effects remain unsupported; the Italien2003 sample is retained in `internal/vsp/testdata/`.
 
 V9 support is based on the previously analyzed `Marco_2006_BadKleinkirchheim.VSP`: 25 fps, 720 × 576, 9975 frames, 72 video clips and six audio clips across Video, Voice and Music tracks, sharing 75 media sources. It reads Windows-1252 paths, source ranges, timeline positions, audio descriptors and variable keyframe counts. Four observed `uvColAdj` prefixes are preserved as raw data; their effects are omitted from XML. Overlay images and titles are also preserved as opaque track data and omitted with warnings. Unknown effect layouts, transitions and ambiguous track boundaries are rejected. V9 video media assumes source audio is present, so XML includes one matching source-audio element per video clip. Camera-audio channels and sample rates remain unset because video source descriptors are not decoded. Keyframe automation is not reconstructed. Regenerate older V9 JSON from VSP to obtain the source-audio flag. Accurate playback and import still require checking against the original media. Other V9 layouts are not yet validated. The V9 sample is retained in `internal/vsp/testdata/`; its layout and implementation assumptions are described in [section 9 of the format specification](docs/VSP_Documentation.md#9-vsp-900-separates-versionslayout).
+
+## Premiere Elements projects
+
+PREL support uses a separate XML parser; VSP parsing and frame-based export behavior are unchanged. It reads plain UTF-8 `PremiereData` XML containing exactly one sequence, follows object references through tracks and subclips, and retains independent video/audio edits, mute states, source timecodes, media formats and pixel aspect ratios. Audio/video link membership is retained in JSON; XML exports these edits as separate clips without reconstructing Resolve link groups.
+
+The observed layout in `internal/vsp/testdata/Test.prel` has `PremiereData` version 3, Project version 20 and Sequence version 9. These are serialization versions, not Premiere Elements release numbers. Other versions use the common structural reader with `W_PREL_VERSION`; missing required structure fails instead of guessing. Additional releases are not yet validated. Compressed containers and multiple sequences are unsupported.
+
+PREL JSON adds `source.format`, `source.version`, `timeScale`, `project.durationTicks`, clip `timing`, and media `startTicks`/`durationTicks`. Timing uses integer Adobe ticks at 254016000000 ticks per second; the exporter writes exact rational seconds, including subframe audio. The existing frame fields are whole-frame approximations for PREL; exact tick fields take precedence during XML export and JSON round trips. Optional additions are omitted for VSP documents.
+
+`Test.prel` produces 155 media entries, twelve tracks and 358 timeline items at 25 fps, 1440 × 1080 with 4:3 pixel aspect ratio. Its timeline ends at 20318 frames (812.72 seconds). Normal FCPXML export includes 171 video and 184 audio edits; two embedded titles and one retimed video are omitted with warnings while their timeline space is retained. Effects, motion, opacity, gain, automation, transitions and nested sequences are not reconstructed. Component-chain omissions are reported conservatively, including chains that may contain default settings. `--strict` rejects PREL version and fidelity warnings as well as unsupported clips. Resolve import and playback with the original media remain unverified.
+
+```powershell
+bin/vsp2xml.exe internal/vsp/testdata/Test.prel -o fcpxml
+bin/vsp2xml.exe internal/vsp/testdata/Test.prel -o json --media-dir X:\Video
+```
 
 ## Parsed data and limitations
 
@@ -90,7 +105,7 @@ The JSON keeps `originalPath` and adds `resolvedPath` when the file is found. Wh
 
 `-o` accepts a filename or the shorthand `json` / `fcpxml`, ignoring case. Shorthand replaces the input's final extension (for example, `holiday.VSP -o fcpxml` produces `holiday.fcpxml`). A supplied filename is used as given; its extension selects the exporter: `.json` writes generic JSON; `.xml` and `.fcpxml` write FCPXML 1.7. Other extensions are rejected.
 
-Output files are always written in the input file's directory, even when the current working directory differs. Directory components in an output path are ignored; only its filename is used. Without `-o`, JSON analysis is printed to stdout and no output file is created. Input may be `.VSP` or a previously exported `.json` document. Replacing the input itself, including through a hard link or symlink, is rejected:
+Output files are always written in the input file's directory, even when the current working directory differs. Directory components in an output path are ignored; only its filename is used. Without `-o`, JSON analysis is printed to stdout and no output file is created. Input may be `.VSP`, `.prel` or a previously exported `.json` document. Replacing the input itself, including through a hard link or symlink, is rejected:
 
 ```bash
 bin/vsp2xml ./internal/vsp/testdata/Test3.VSP -o json       # writes ./internal/vsp/testdata/Test3.json
@@ -98,7 +113,7 @@ bin/vsp2xml ./internal/vsp/testdata/Test3.json -o fcpxml   # writes ./internal/v
 bin/vsp2xml ./internal/vsp/testdata/Test3.VSP -o edit.xml  # writes ./internal/vsp/testdata/edit.xml
 ```
 
-XML exports video clips with source audio enabled and separate soundtracks, preserves integer-frame edit points as rational seconds, and uses resolved paths when available. Separate camera-audio records are intentionally omitted, including under `--strict`, because video source audio is already included. Timeline gaps are retained; overlapping clips on the same track are unsupported. Unconfirmed or unsupported clips are omitted with warnings on stderr and in the XML sequence note. `--strict` rejects those clips before writing the output:
+For VSP inputs, XML exports video clips with source audio enabled and separate soundtracks, preserves integer-frame edit points as rational seconds, and uses resolved paths when available. Separate camera-audio records are intentionally omitted, including under `--strict`, because video source audio is already included. Timeline gaps are retained; overlapping clips on the same track are unsupported. Unconfirmed or unsupported clips are omitted with warnings on stderr and in the XML sequence note. `--strict` rejects those clips before writing the output:
 
 ```bash
 bin/vsp2xml ./internal/vsp/testdata/Test4.VSP -o Test4.xml --strict
@@ -169,6 +184,7 @@ cmd/vsp2xml/        CLI entry point
 internal/cfb/       Minimal OLE/CFB reader
 internal/project/   Versioned generic JSON model
 internal/vsp/       VSP header, track-group and clip parser
+internal/prel/      Premiere Elements XML object-graph parser
 internal/export/    Generic JSON and FCPXML writers
 .vscode/            VS Code launch configuration
 ```

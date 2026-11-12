@@ -8,7 +8,7 @@
       "mode": "debug",
       "program": "${workspaceFolder}/cmd/vsp2xml",
       "args": [
-        "C://VideoEdit/2006 Fuerteventura/FuerteHotel2005.VSP",
+        "C://VideoEdit/2008 Grazer Oma besucht uns im September/Zugeschnitten_Marco und Yasmin mit Oma September 2008/Marco und Yasmin mit Oma September 2008.prel",
         "-o",
         "FCPXML"
       ],

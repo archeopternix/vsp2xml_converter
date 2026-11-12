@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/archeopternix/vsp2xml/internal/export"
+	"github.com/archeopternix/vsp2xml/internal/prel"
 	"github.com/archeopternix/vsp2xml/internal/project"
 	"github.com/archeopternix/vsp2xml/internal/vsp"
 )
@@ -74,6 +76,8 @@ func run(args []string) error {
 	switch strings.ToLower(filepath.Ext(input)) {
 	case ".vsp":
 		doc, err = vsp.ParseVersionedFile(input)
+	case ".prel":
+		doc, err = prel.ParseFile(context.Background(), input)
 	case ".json":
 		var data []byte
 		data, err = os.ReadFile(input)
@@ -81,12 +85,14 @@ func run(args []string) error {
 			err = json.Unmarshal(data, &doc)
 		}
 	default:
-		return fmt.Errorf("unsupported input extension; use .VSP or .json")
+		return fmt.Errorf("unsupported input extension; use .VSP, .prel or .json")
 	}
 	if err != nil {
 		return err
 	}
-	doc.SeparateCameraAudio()
+	if doc.TimeScale == 0 {
+		doc.SeparateCameraAudio()
+	}
 	if err := vsp.ResolveMedia(&doc, *mediaDir); err != nil {
 		return err
 	}
@@ -129,7 +135,7 @@ func run(args []string) error {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "vsp2xml", version)
-	fmt.Fprintln(os.Stderr, "usage: vsp2xml input.VSP|input.json [-o json|fcpxml|output.json|output.xml|output.fcpxml] [--media-dir DIR] [--strict]")
+	fmt.Fprintln(os.Stderr, "usage: vsp2xml input.VSP|input.prel|input.json [-o json|fcpxml|output.json|output.xml|output.fcpxml] [--media-dir DIR] [--strict]")
 	fmt.Fprintln(os.Stderr, "Output files are written beside the input; output path directories are ignored.")
 	fmt.Fprintln(os.Stderr, "Without -o, print JSON analysis to stdout.")
 }

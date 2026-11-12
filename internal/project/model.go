@@ -14,6 +14,8 @@ type Rational struct {
 }
 
 type Source struct {
+	Format     string `json:"format,omitempty"`
+	Version    string `json:"version,omitempty"`
 	FilePath   string `json:"filePath"`
 	FileName   string `json:"fileName"`
 	SizeBytes  int64  `json:"sizeBytes"`
@@ -21,6 +23,9 @@ type Source struct {
 }
 
 type Project struct {
+	DurationTicks    int64     `json:"durationTicks,omitempty"`
+	PixelAspectRatio *Rational `json:"pixelAspectRatio,omitempty"`
+
 	Name             string   `json:"name,omitempty"`
 	FrameRate        Rational `json:"frameRate"`
 	DurationFrames   Frame    `json:"durationFrames"`
@@ -42,6 +47,8 @@ type AudioInfo struct {
 
 // VideoInfo describes stored source metadata, not the project's cut timebase.
 type VideoInfo struct {
+	PixelAspectRatio *Rational `json:"pixelAspectRatio,omitempty"`
+
 	FrameRate  Rational `json:"frameRate"`
 	Width      int      `json:"width"`
 	Height     int      `json:"height"`
@@ -49,6 +56,8 @@ type VideoInfo struct {
 }
 
 type Media struct {
+	DurationTicks     int64      `json:"durationTicks,omitempty"`
+	StartTicks        int64      `json:"startTicks,omitempty"`
 	ID                string     `json:"id"`
 	OriginalPath      string     `json:"originalPath"`
 	ResolvedPath      string     `json:"resolvedPath,omitempty"`
@@ -62,6 +71,7 @@ type Media struct {
 }
 
 type Track struct {
+	Muted bool   `json:"muted,omitempty"`
 	Index int    `json:"index"`
 	Name  string `json:"name"`
 	Kind  string `json:"kind"`
@@ -79,6 +89,10 @@ type Frames struct {
 }
 
 type Clip struct {
+	Timing        *TickTiming `json:"timing,omitempty"`
+	Muted         bool        `json:"muted,omitempty"`
+	LinkedClipIDs []string    `json:"linkedClipIds,omitempty"`
+
 	ID         string `json:"id"`
 	MediaID    string `json:"mediaId"`
 	Kind       string `json:"kind"`
@@ -87,7 +101,7 @@ type Clip struct {
 	// DerivedFromClipID identifies generated camera audio, not a separate VSP record.
 	DerivedFromClipID string `json:"derivedFromClipId,omitempty"`
 	// AudioEnabled records audio state; nil means enabled for derived camera audio.
-	// FCPXML currently ignores this field and includes available video source audio.
+	// Frame-based FCPXML ignores this field and includes available video source audio.
 	AudioEnabled       *bool          `json:"audioEnabled,omitempty"`
 	AudioRole          string         `json:"audioRole,omitempty"`
 	Frames             Frames         `json:"frames"`
@@ -96,6 +110,15 @@ type Clip struct {
 	RawFields          map[string]any `json:"rawFields,omitempty"`
 	Exported           *bool          `json:"exported,omitempty"`
 	ExportNotes        []string       `json:"exportNotes,omitempty"`
+}
+
+// TickTiming preserves exact source and sequence positions in Document.TimeScale
+// units per second. Frames remains a whole-frame approximation for these clips.
+type TickTiming struct {
+	SourceIn    int64 `json:"sourceIn"`
+	SourceOut   int64 `json:"sourceOut"`
+	TimelineIn  int64 `json:"timelineIn"`
+	TimelineOut int64 `json:"timelineOut"`
 }
 
 type Diagnostic struct {
@@ -107,6 +130,8 @@ type Diagnostic struct {
 // Document is the schema 1.0 interchange boundary. Warnings and errors are top-level
 // arrays; XML export adds per-clip export status to this model after encoding.
 type Document struct {
+	// TimeScale enables exact tick timing and explicit audio edits when nonzero.
+	TimeScale     int64          `json:"timeScale,omitempty"`
 	SchemaVersion string         `json:"schemaVersion"`
 	Source        Source         `json:"source"`
 	Project       Project        `json:"project"`

@@ -36,7 +36,11 @@ func node(name string, attrs ...string) xmlNode {
 // strict mode by themselves. Separate camera audio is intentionally omitted;
 // each video includes available source audio regardless of AudioEnabled/AudioRole.
 // After encoding, clip export status is recorded in doc; warnings also appear in XML.
+// Documents with TimeScale use exact tick timing and explicit audio edits instead.
 func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
+	if doc.TimeScale != 0 || doc.Source.Format == "prel" {
+		return fcpxmlTicks(w, doc, strict)
+	}
 	fps := doc.Project.FrameRate
 	if doc.SchemaVersion != "1.0" {
 		return fmt.Errorf("unsupported JSON schema version %q", doc.SchemaVersion)
