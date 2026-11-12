@@ -52,11 +52,12 @@ func parseV6(path string, size int64, b []byte) (project.Document, error) {
 			}
 			typ := binary.LittleEndian.Uint32(b[r:])
 			if group < 2 && typ == 64 {
-				// The observed BOARD transition has a fixed 0x94-byte payload.
+				// The observed BOARD and PUSH transitions have fixed 0x94-byte payloads.
 				end := r + 0x12C
 				if end > len(b) || binary.LittleEndian.Uint32(b[r+0x14:]) != uint32(group) ||
 					binary.LittleEndian.Uint32(b[r+0x94:]) != 0x94 ||
-					!bytes.Equal(b[r+0xB0:r+0xBA], []byte("BOARD.VFX\x00")) ||
+					(!bytes.Equal(b[r+0xB0:r+0xBA], []byte("BOARD.VFX\x00")) &&
+						!bytes.Equal(b[r+0xB0:r+0xB9], []byte("PUSH.VFX\x00"))) ||
 					binary.LittleEndian.Uint32(b[r+16:]) == 0 {
 					return project.Document{}, fmt.Errorf("unsupported VSP 6.01 transition at 0x%04X", r)
 				}
