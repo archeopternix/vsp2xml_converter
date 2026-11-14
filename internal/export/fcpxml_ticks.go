@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"slices"
 	"strings"
 
 	"github.com/archeopternix/vsp2xml/internal/project"
 )
 
-// fcpxmlTicks exports explicit track edits without generating or merging audio.
+// fcpxmlTicks exports exact track edits, combining matching PREL video and audio.
 // It is separate from the legacy frame exporter so VSP output stays unchanged.
 func fcpxmlTicks(w io.Writer, doc *project.Document, strict bool) error {
 	if doc.SchemaVersion != "1.0" {
@@ -117,7 +118,7 @@ func fcpxmlTicks(w io.Writer, doc *project.Document, strict bool) error {
 			reason = "speed changes are unsupported"
 		case m.DurationTicks > 0 && t.SourceOut > m.DurationTicks:
 			reason = "source range exceeds media duration"
-		case t.TimelineIn < ends[c.TrackIndex]:
+		case doc.Source.Format != "prel" && t.TimelineIn < ends[c.TrackIndex]:
 			reason = "overlap on the same track is unsupported"
 		case c.Kind == "video" && !m.HasVideo || c.Kind == "audio" && !m.HasAudio:
 			reason = "required media stream is unavailable"
@@ -134,6 +135,112 @@ func fcpxmlTicks(w io.Writer, doc *project.Document, strict bool) error {
 		}
 		accepted[c.ID] = true
 		ends[c.TrackIndex] = t.TimelineOut
+	}
+	clipLanes := map[string]int{}
+	for _, c := range clips {
+		clipLanes[c.ID] = lanes[c.TrackIndex]
+	}
+	if doc.Source.Format == "prel" {
+		// Music must not share the implicit camera-audio lane, even when the
+		// source project put both kinds of audio on the same track.
+		for _, track := range indices {
+			camera, music := false, false
+			for _, c := range clips {
+				if accepted[c.ID] && c.TrackIndex == track && c.Kind == "audio" {
+					camera = camera || media[c.MediaID].HasVideo
+					music = music || !media[c.MediaID].HasVideo
+				}
+			}
+			if music && (camera || lanes[track] == -1) {
+				for _, c := range clips {
+					if c.TrackIndex == track && c.Kind == "audio" && !media[c.MediaID].HasVideo {
+						clipLanes[c.ID] = audioLane
+					}
+				}
+				audioLane--
+			}
+		}
+		maxOverlap := new(big.Rat).Mul(big.NewRat(5, 1), big.NewRat(fps.Denominator, fps.Numerator))
+		laneClips := map[int][]int{}
+		for i := range clips {
+			c := &clips[i]
+			if !accepted[c.ID] {
+				continue
+			}
+			lane := clipLanes[c.ID]
+			conflict := false
+			for _, previous := range laneClips[lane] {
+				p := &clips[previous]
+				overlap := p.Timing.TimelineOut - c.Timing.TimelineIn
+				if overlap <= 0 {
+					continue
+				}
+				if c.Timing.TimelineIn > p.Timing.TimelineIn && big.NewRat(overlap, doc.TimeScale).Cmp(maxOverlap) <= 0 {
+					// Copy timing before changing the export view; JSON retains the edit.
+					timing := *p.Timing
+					timing.SourceOut -= overlap
+					timing.TimelineOut -= overlap
+					p.Timing = &timing
+					message := fmt.Sprintf("%s: end shortened by %s to remove an overlap of at most five frames", p.ID, time(overlap))
+					notes[p.ID] = message
+					doc.Warnings = append(doc.Warnings, project.Diagnostic{Code: "W_TRIMMED_OVERLAP", Severity: "warning", Message: message})
+				} else {
+					conflict = true
+				}
+			}
+			if conflict {
+				if c.Kind == "audio" {
+					lane = audioLane
+					audioLane--
+				} else {
+					lane = videoLane
+					videoLane++
+				}
+				clipLanes[c.ID] = lane
+			}
+			laneClips[lane] = append(laneClips[lane], i)
+		}
+	}
+	pairedAudio := map[string]project.Clip{}
+	combinedAudio := map[string]string{}
+	if doc.Source.Format == "prel" {
+		// Prefer stored links. Infer a pair only when neither edit has links and
+		// the matching source and timeline ranges identify a unique pair.
+		for _, linked := range []bool{true, false} {
+			candidates := map[string][]project.Clip{}
+			uses := map[string]int{}
+			for _, v := range clips {
+				if !accepted[v.ID] || v.Kind != "video" || pairedAudio[v.ID].ID != "" {
+					continue
+				}
+				for _, a := range clips {
+					if !accepted[a.ID] || a.Kind != "audio" || combinedAudio[a.ID] != "" || a.MediaID != v.MediaID || *a.Timing != *v.Timing ||
+						(a.Muted || tracks[a.TrackIndex].Muted) != (v.Muted || tracks[v.TrackIndex].Muted) {
+						continue
+					}
+					if linked {
+						if !slices.Contains(v.LinkedClipIDs, a.ID) && !slices.Contains(a.LinkedClipIDs, v.ID) {
+							continue
+						}
+						if len(v.LinkedClipIDs) > 0 && !slices.Contains(v.LinkedClipIDs, a.ID) || len(a.LinkedClipIDs) > 0 && !slices.Contains(a.LinkedClipIDs, v.ID) {
+							continue
+						}
+					} else if len(v.LinkedClipIDs) > 0 || len(a.LinkedClipIDs) > 0 {
+						continue
+					}
+					candidates[v.ID] = append(candidates[v.ID], a)
+					uses[a.ID]++
+				}
+			}
+			for videoID, matches := range candidates {
+				if len(matches) == 1 && uses[matches[0].ID] == 1 {
+					a := matches[0]
+					pairedAudio[videoID] = a
+					combinedAudio[a.ID] = videoID
+					notes[a.ID] = "source audio included in combined video/audio clip " + videoID
+				}
+			}
+		}
 	}
 	resources := node("resources")
 	format, err := tickFormat("r1", fps, doc.Project.Width, doc.Project.Height, doc.Project.PixelAspectRatio)
@@ -195,6 +302,25 @@ func fcpxmlTicks(w io.Writer, doc *project.Document, strict bool) error {
 		m, t := media[c.MediaID], c.Timing
 		start := t.SourceIn + m.StartTicks
 		duration := t.TimelineOut - t.TimelineIn
+		a, paired := pairedAudio[c.ID]
+		if paired || doc.Source.Format == "prel" && c.Kind == "audio" && !m.HasVideo {
+			role, streams := c.AudioRole, "audio"
+			if paired {
+				role, streams = a.AudioRole, "all"
+			}
+			if role == "" {
+				role = "music"
+				if paired {
+					role = "dialogue"
+				}
+			}
+			clip := node("asset-clip", "name", m.OriginalName, "ref", refs[m.ID], "offset", time(offset),
+				"start", time(start), "duration", time(duration), "srcEnable", streams, "audioRole", role)
+			if c.Muted || tracks[c.TrackIndex].Muted {
+				clip.Attrs = append(clip.Attrs, node("asset-clip", "enabled", "0").Attrs...)
+			}
+			return clip
+		}
 		clip := node("clip", "name", m.OriginalName, "offset", time(offset), "start", time(start), "duration", time(duration))
 		if c.Kind == "video" {
 			clip.Attrs = append(clip.Attrs, node("clip", "format", formats[m.ID]).Attrs...)
@@ -217,37 +343,60 @@ func fcpxmlTicks(w io.Writer, doc *project.Document, strict bool) error {
 		return clip
 	}
 	spine := node("spine")
-	type anchor struct{ start, end, source int64 }
-	anchors := []anchor{}
-	cursor := int64(0)
-	gap := func(end int64) {
-		if end > cursor {
-			spine.Children = append(spine.Children, node("gap", "name", "Gap", "offset", time(cursor), "start", "0s", "duration", time(end-cursor)))
-			anchors = append(anchors, anchor{start: cursor, end: end})
-			cursor = end
+	if doc.Source.Format == "prel" {
+		// A shared sequence-length anchor keeps Resolve's audio track mapping
+		// independent of which video clip happens to contain a music edit.
+		timeline := node("gap", "name", "Timeline", "offset", "0s", "start", "0s", "duration", time(doc.Project.DurationTicks))
+		for _, c := range clips {
+			if !accepted[c.ID] || combinedAudio[c.ID] != "" {
+				continue
+			}
+			lane := clipLanes[c.ID]
+			if c.Kind == "video" {
+				// Lane zero is occupied by the shared gap; preserve video ordering.
+				lane++
+			}
+			// Resolve retains individual music asset-clips here; multi-clip
+			// connected storylines lost all but their first edit on import.
+			child := clipNode(c, c.Timing.TimelineIn)
+			child.Attrs = append(child.Attrs, node("clip", "lane", fmt.Sprint(lane)).Attrs...)
+			timeline.Children = append(timeline.Children, child)
 		}
-	}
-	for _, c := range clips {
-		if !accepted[c.ID] || c.TrackIndex != primary {
-			continue
+		spine.Children = append(spine.Children, timeline)
+	} else {
+		type anchor struct{ start, end, source int64 }
+		anchors := []anchor{}
+		cursor := int64(0)
+		gap := func(end int64) {
+			if end > cursor {
+				spine.Children = append(spine.Children, node("gap", "name", "Gap", "offset", time(cursor), "start", "0s", "duration", time(end-cursor)))
+				anchors = append(anchors, anchor{start: cursor, end: end})
+				cursor = end
+			}
 		}
-		t := c.Timing
-		gap(t.TimelineIn)
-		spine.Children = append(spine.Children, clipNode(c, t.TimelineIn))
-		anchors = append(anchors, anchor{start: t.TimelineIn, end: t.TimelineOut, source: t.SourceIn + media[c.MediaID].StartTicks})
-		cursor = t.TimelineOut
-	}
-	gap(doc.Project.DurationTicks)
-	for _, c := range clips {
-		if !accepted[c.ID] || c.TrackIndex == primary {
-			continue
+		for _, c := range clips {
+			if !accepted[c.ID] || clipLanes[c.ID] != 0 {
+				continue
+			}
+			t := c.Timing
+			gap(t.TimelineIn)
+			spine.Children = append(spine.Children, clipNode(c, t.TimelineIn))
+			anchors = append(anchors, anchor{start: t.TimelineIn, end: t.TimelineOut, source: t.SourceIn + media[c.MediaID].StartTicks})
+			cursor = t.TimelineOut
 		}
-		for i, a := range anchors {
-			if c.Timing.TimelineIn >= a.start && c.Timing.TimelineIn < a.end {
-				child := clipNode(c, a.source+c.Timing.TimelineIn-a.start)
-				child.Attrs = append(child.Attrs, node("clip", "lane", fmt.Sprint(lanes[c.TrackIndex])).Attrs...)
-				spine.Children[i].Children = append(spine.Children[i].Children, child)
-				break
+		gap(doc.Project.DurationTicks)
+		for _, c := range clips {
+			if !accepted[c.ID] || clipLanes[c.ID] == 0 || combinedAudio[c.ID] != "" {
+				continue
+			}
+			for i, a := range anchors {
+				if c.Timing.TimelineIn >= a.start && c.Timing.TimelineIn < a.end {
+					offset := a.source + c.Timing.TimelineIn - a.start
+					child := clipNode(c, offset)
+					child.Attrs = append(child.Attrs, node("clip", "lane", fmt.Sprint(clipLanes[c.ID])).Attrs...)
+					spine.Children[i].Children = append(spine.Children[i].Children, child)
+					break
+				}
 			}
 		}
 	}

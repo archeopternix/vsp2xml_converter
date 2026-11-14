@@ -99,6 +99,22 @@ func run(args []string) error {
 	// Complete validation and encoding before opening the output file.
 	var data bytes.Buffer
 	if outputExt == ".xml" || outputExt == ".fcpxml" {
+		mediaPath, pathErr := filepath.Abs(filepath.Dir(output))
+		if pathErr != nil {
+			return fmt.Errorf("resolve output directory: %w", pathErr)
+		}
+		for i := range doc.Media {
+			m := &doc.Media[i]
+			name := m.OriginalName
+			if name == "" {
+				name = m.OriginalPath
+			}
+			name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+			if name == "." || name == string(filepath.Separator) {
+				return fmt.Errorf("media %q: filename is empty", m.ID)
+			}
+			m.ResolvedPath = filepath.Join(mediaPath, name)
+		}
 		err = export.FCPXML(&data, &doc, *strict)
 	} else {
 		err = export.JSON(&data, doc)
