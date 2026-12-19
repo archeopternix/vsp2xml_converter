@@ -13,4 +13,4 @@ jobs:
       main-package: ./cmd/vsp2xml-gui
       binary-name: vsp2xmlgui
       targets: windows/amd64
-      ldflags: "-s -w"
+      ldflags: "-s -w -H windowsgui"
