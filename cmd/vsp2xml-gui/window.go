@@ -4,20 +4,22 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image"
 	"log"
 	"log/slog"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	yui "github.com/archeopternix/goyui"
+	"github.com/archeopternix/vsp2xml/img"
 	"github.com/archeopternix/vsp2xml/internal/app"
 	"github.com/archeopternix/vsp2xml/internal/project"
 )
 
 type wizard struct {
 	ui                    *yui.App
-	picker                *yui.PathPicker
+	icons                 map[string]image.Image
+	result                string
 	dir, name, addon, ext yui.Value[string]
 	input                 string
 	doc                   project.Document
@@ -32,9 +34,17 @@ type wizard struct {
 func run(ui *yui.App) error {
 	w := &wizard{ui: ui, dir: yui.NewValue(""), name: yui.NewValue(""), addon: yui.NewValue(""), ext: yui.NewValue("")}
 	w.logger = slog.New(slog.NewTextHandler(&w.history, nil))
+	w.icons = make(map[string]image.Image)
+	for _, key := range []string{"back", "next", "settings", "run", "open", "exit"} {
+		icon, err := img.Icon(key)
+		if err != nil {
+			return fmt.Errorf("load %s icon: %w", key, err)
+		}
+		w.icons[key] = icon
+	}
 	input := yui.NewValue("")
-	w.picker = yui.FilePicker(ui, "Open project...", input, ".vsp", ".prel", ".json")
-	defer w.picker.AcceptWindowDrops(func() bool { return !w.busy })()
+	picker := yui.FilePicker(ui, "Open project...", input, ".vsp", ".prel", ".json")
+	defer picker.AcceptWindowDrops(func() bool { return !w.busy })()
 	defer input.SubscribeForever(func(path string) {
 		if path == "" || w.busy {
 			return
@@ -110,129 +120,167 @@ func (w *wizard) open(path string) {
 }
 
 func (w *wizard) view() yui.Component {
-	steps := []string{"Project", "Output", "Media", "Export"}
-	header := yui.Row().Gap(24)
 	var titles []yui.Component
-	for i, title := range steps {
+	for i, title := range []string{"Project", "Output", "Media", "Export"} {
 		t := yui.Text(fmt.Sprintf("%d   %s", i+1, title)).Size(16)
-		if i == w.step {
+		if i == min(w.step, 3) {
 			t.Bold()
 		}
 		titles = append(titles, t)
 	}
-	parts := []yui.Component{header.Children(titles...), yui.Separator()}
-	var nav []yui.Component
-	if w.step > 0 {
-		nav = append(nav, yui.Button("Back").OnClick(func() { w.show(w.step - 1) }))
-	}
-	next := func(label string, fn func()) { nav = append(nav, yui.Button(label).Primary().OnClick(fn)) }
-	summary := fmt.Sprintf("%d clips     %d media sources     %d warnings", len(w.doc.Clips), w.plan.Count, len(w.doc.Warnings))
+	parts := []yui.Component{yui.Row().Gap(24).Children(titles...), yui.Separator()}
+	var body []yui.Component
 	switch w.step {
 	case 0:
-		parts = append(parts, yui.Text("Open a project").Size(24).Bold(), yui.Panel().Padding(22).Gap(14).Children(
-			yui.Text("Drop a VideoStudio, Premiere Elements or JSON project here."), w.picker.Button()))
+		space := func() yui.Component { return yui.Expanded(yui.Box(yui.BoxStyle{})) }
+		center := func(child yui.Component) yui.Component {
+			return yui.Row().Children(space(), child, space())
+		}
+		drop := yui.Box(yui.BoxStyle{Align: yui.Center, Surface: yui.AccentTint, Border: true, Radius: 10, Gap: 10},
+			space(), center(yui.Text("Drop a project file here").Size(22).Bold()), center(yui.Text("VideoStudio (.vsp), Premiere Elements (.prel) or JSON")),
+			center(w.action("open", "Open project", func() {
+				if path := w.choose("Open project", ".vsp", ".prel", ".json"); path != "" {
+					w.open(path)
+				}
+			})), space())
+		parts = append(parts, yui.Expanded(drop))
 		if w.input != "" {
-			parts = append(parts, yui.Text(w.input), yui.Text(summary))
-			next("Next", func() { w.show(1) })
+			parts = append(parts, yui.Box(yui.BoxStyle{Border: true, Radius: 8, PaddingX: 16, PaddingY: 12, Gap: 6},
+				yui.Text(w.input).Bold(), yui.Text(fmt.Sprintf("%d clips     %d media sources     %d warnings", len(w.doc.Clips), w.plan.Count(), len(w.doc.Warnings)))))
 		}
 	case 1:
-		parts = append(parts, yui.Text("Choose the output location").Size(24).Bold(),
+		body = []yui.Component{yui.Text("Choose the output location").Size(24).Bold(),
 			yui.BoundLabel(w.dir), yui.DirectoryPicker(w.ui, "Choose another directory...", w.dir).Button(),
-			yui.TextField("Output filename").Bind(w.name))
-		next("Next", func() {
-			name := w.name.Get()
-			if !filepath.IsLocal(name) || strings.ContainsAny(name, `<>:"/\|?*`) || !strings.EqualFold(filepath.Ext(name), ".fcpxml") || len(name) <= len(".fcpxml") {
-				w.ui.Alert("Invalid filename", "Enter a filename ending in .fcpxml without a directory.")
-				return
-			}
-			w.check(false, false)
-		})
+			yui.TextField("Output filename").Bind(w.name)}
 	case 2:
-		parts = append(parts, yui.Text("Adjust video filenames").Size(24).Bold(),
+		body = []yui.Component{yui.Text("Adjust video filenames").Size(24).Bold(),
 			yui.TextField("Filename addon").Bind(w.addon).Placeholder("_enhanced"),
 			yui.TextField("New extension").Bind(w.ext).Placeholder(".mov"),
 			yui.TextFunc(func() string {
 				p := app.MediaPlan{Addon: w.addon.Get(), Extension: w.ext.Get()}
 				return "Example:   test.avi   →   " + p.Target("test.avi", true)
-			}, yui.Observe(w.addon), yui.Observe(w.ext)))
-		nav = append(nav, yui.Button("Check files").OnClick(func() { w.check(false, true) }))
-		next("Next", func() { w.check(true, false) })
+			}, yui.Observe(w.addon), yui.Observe(w.ext)), yui.Separator(),
+			yui.TextFunc(func() string {
+				if w.changed() {
+					return "Settings changed. Check files to validate the new paths."
+				}
+				return w.status()
+			}, yui.Observe(w.addon), yui.Observe(w.ext)),
+			yui.ProgressBar(yui.NewValue(float64(w.plan.Verified) / float64(max(1, w.plan.Count()))))}
+		if w.plan.Missing != "" {
+			body = append(body, yui.Text("File not found").Bold(), yui.Text(w.plan.Missing), yui.Button("Locate...").OnClick(w.locate))
+		}
 	case 3:
-		parts = append(parts, yui.Text("Ready to export").Size(24).Bold(), yui.Text(w.input), yui.Text("Save as").Bold(),
-			yui.Text(w.output()), yui.Text(summary), yui.Text(fmt.Sprintf("%d found     %d missing", w.plan.Count-len(w.plan.Missing), len(w.plan.Missing))))
-		if len(w.plan.Missing) > 0 {
-			parts = append(parts, yui.Text("Missing references will keep their current paths and may appear offline in Resolve."))
+		body = []yui.Component{yui.Text("Ready to export").Size(24).Bold(), yui.Text(w.input), yui.Text("Save as").Bold(), yui.Text(w.output()), yui.Text(w.status())}
+		if w.plan.Verified < w.plan.Count() {
+			body = append(body, yui.Text("Unverified files may appear offline in Resolve."))
 		}
-		next("Write FCPXML", w.confirm)
+	case 4:
+		body = []yui.Component{yui.Text("Conversion complete").Size(24).Bold(), yui.Text(w.result)}
 	}
-	parts = append(parts, yui.Row().Gap(12).Children(nav...))
-	if w.step == 2 {
-		parts = append(parts, yui.Separator(), yui.TextFunc(func() string {
-			if w.plan.Addon != w.addon.Get() || w.plan.Extension != w.ext.Get() {
-				return "Settings changed. Check files to update the list."
-			}
-			if len(w.plan.Missing) == 0 {
-				return "All media files found."
-			}
-			return fmt.Sprintf("%d missing files", len(w.plan.Missing))
-		}, yui.Observe(w.addon), yui.Observe(w.ext)).Bold())
-		for _, path := range w.plan.Missing {
-			parts = append(parts, yui.Panel().Padding(10).Gap(6).Children(yui.Text(path), yui.Button("Locate...").OnClick(func() { w.locate(path) })))
-		}
+	if len(body) > 0 {
+		parts = append(parts, yui.Expanded(yui.Scroll().Gap(14).Children(body...)))
 	}
-	return yui.Scroll().Padding(26).Gap(18).Children(parts...)
+	parts = append(parts, yui.Separator(), w.bar())
+	return yui.Column().Align(yui.Stretch).Padding(20).Gap(12).Children(parts...)
 }
 
-func (w *wizard) locate(source string) {
-	path := yui.NewValue("")
-	if err := yui.FilePicker(w.ui, "Locate "+filepath.Base(source), path).Choose(); err != nil {
-		w.ui.ShowError("Locate media", err)
+func (w *wizard) status() string {
+	missing := 0
+	if w.plan.Missing != "" {
+		missing = 1
+	}
+	return fmt.Sprintf("%d media sources     %d verified     %d missing     %d unchecked", w.plan.Count(), w.plan.Verified, missing, w.plan.Count()-w.plan.Verified-missing)
+}
+
+// FilePicker derives its initial directory from the parent of the bound filename.
+func (w *wizard) choose(title string, extensions ...string) string {
+	seed := ""
+	if dir := w.dir.Get(); dir != "" {
+		seed = filepath.Join(dir, "*")
+	}
+	value := yui.NewValue(seed)
+	if err := yui.FilePicker(w.ui, title, value, extensions...).Choose(); err != nil {
+		w.ui.ShowError(title, err)
+		return ""
+	}
+	if value.Get() == seed {
+		return ""
+	}
+	return value.Get()
+}
+
+func (w *wizard) outputNext() {
+	name := w.name.Get()
+	if !filepath.IsLocal(name) || strings.ContainsAny(name, `<>:"/\|?*`) || !strings.EqualFold(filepath.Ext(name), ".fcpxml") || len(name) <= len(".fcpxml") {
+		w.ui.Alert("Invalid filename", "Enter a filename ending in .fcpxml without a directory.")
 		return
 	}
-	if path.Get() == "" {
+	w.show(2)
+}
+
+func (w *wizard) changed() bool {
+	return w.plan.Addon != w.addon.Get() || w.plan.Extension != w.ext.Get()
+}
+
+func (w *wizard) configure() bool {
+	if w.changed() {
+		w.confirmed = false
+	}
+	if err := w.plan.Configure(w.addon.Get(), w.ext.Get()); err != nil {
+		w.ui.ShowError("Media settings", err)
+		return false
+	}
+	return true
+}
+
+func (w *wizard) locate() {
+	if w.changed() {
+		w.check()
+		return
+	}
+	source := w.plan.Missing
+	path := w.choose("Locate " + filepath.Base(source))
+	if path == "" {
+		return
+	}
+	w.logger.Info("Selected replacement", "source", source, "target", path)
+	w.plan.Locate(path)
+	w.check()
+}
+
+func (w *wizard) check() {
+	if !w.configure() {
 		return
 	}
 	w.confirmed = false
-	w.plan.Locate(source, path.Get())
-	w.logger.Info("Selected replacement", "source", source, "target", path.Get())
-	w.check(false, false)
-}
-
-func (w *wizard) check(advance, refresh bool) {
-	addon, ext := w.addon.Get(), w.ext.Get()
-	if addon != w.plan.Addon || ext != w.plan.Extension {
-		w.confirmed = false
-	} else if advance && w.plan.Ready {
-		w.advance()
-		return
-	}
-	previous := w.plan.Missing
-	w.work("Checking media files...", func(ctx context.Context) error {
-		return w.plan.Resolve(ctx, addon, ext, refresh, w.logger)
-	}, func(err error) {
-		if !slices.Equal(previous, w.plan.Missing) {
-			w.confirmed = false
-		}
-		if err != nil || !advance {
+	w.work("Checking media files...", func(ctx context.Context) error { return w.plan.Check(ctx, w.logger) }, func(err error) {
+		if err != nil {
 			w.show(2)
 			w.ui.ShowError("Check media", err)
 			return
 		}
-		if len(w.plan.Missing) > 0 && !w.confirmed {
-			w.show(2)
+		if w.plan.Missing == "" {
+			w.show(3)
+			return
 		}
-		w.advance()
+		w.show(2)
+		w.locate()
 	})
 }
 
 func (w *wizard) advance() {
-	if len(w.plan.Missing) == 0 || w.confirmed {
+	if !w.configure() {
+		return
+	}
+	if w.plan.Verified == w.plan.Count() || w.confirmed {
 		w.show(3)
 		return
 	}
-	msg := fmt.Sprintf("%d of %d files could not be found.\nTheir current paths will be exported. These files may appear offline in Resolve.", len(w.plan.Missing), w.plan.Count)
-	w.ui.ShowError("Confirm missing media", w.ui.ShowDialog("Missing media files", yui.Text(msg), nil,
-		yui.DialogAction{Label: "Go back", Default: true, Action: func() {}},
+	w.show(2)
+	msg := w.status() + "\nContinue with the current paths? Unverified files may appear offline in Resolve."
+	w.ui.ShowError("Confirm missing media", w.ui.ShowDialog("Media validation incomplete", yui.Text(msg), nil,
+		yui.DialogAction{Label: "Go back", Default: true},
 		yui.DialogAction{Label: "Continue anyway", Action: func() { w.confirmed = true; w.show(3) }}))
 }
 

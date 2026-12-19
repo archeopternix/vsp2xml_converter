@@ -64,10 +64,11 @@ go build -ldflags "-H windowsgui" -o bin/vsp2xml-gui.exe ./cmd/vsp2xml-gui
 
 1. Open or drop a `.vsp`, `.prel` or `.json` project.
 2. Keep the project directory or choose another output directory and edit the FCPXML filename.
-3. Optionally enter a video filename addon and extension. For example, `_addon` and `mov` turn `test.avi` into `test_addon.mov`. Blank fields preserve the corresponding parts. Choose **Check files** to refresh the missing files list. **Locate** pins the exact selected filename, even after further edits, and tries its directory for missing files from the same source folder.
-4. Choose **Next**. If files are missing, choose **Go back** to locate them or **Continue anyway** to keep the current paths. These files may appear offline in Resolve. Select **Write FCPXML** to save. The app asks before replacing an existing file and logs unresolved paths beside the output or under the user cache in `vsp2xml/logs`.
+3. Optionally enter a video filename addon and extension. For example, `_addon` and `mov` turn `test.avi` into `test_addon.mov`. Choose **Check files** to verify paths in export order. At the first missing file, choose its replacement or cancel and use **Locate** later. The app keeps the exact selection, tries its directory for missing siblings and resumes checking. File dialogs start in the selected output directory.
+4. When all files are verified, the app advances to Export automatically. To skip remaining checks, choose **Next** and **Continue anyway**. Unverified paths may appear offline in Resolve.
+5. Select **Write FCPXML** to generate the file. The app asks before replacing an existing file and logs unverified paths beside the output or under the user cache in `vsp2xml/logs`. Choose **Exit** after a successful export.
 
-The app checks and changes only file URLs in `src` attributes inside FCPXML `<resources>`. Duplicate paths share one check and one missing-file prompt. **Next** and export reuse the results. Use **Check files** to refresh after moving files outside the app. Asset and clip names stay unchanged. The app does not transcode media or verify playback compatibility.
+The app uses the parsed project to identify unique media paths that will appear in FCPXML resource `src` attributes. Filename changes affect only those references. Asset and clip names stay unchanged. The app does not transcode media or verify playback compatibility.
 
 ## CLI usage
 

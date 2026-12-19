@@ -14,7 +14,7 @@ import (
 
 // fcpxmlTicks exports exact track edits, combining matching PREL video and audio.
 // It is separate from the legacy frame exporter so VSP output stays unchanged.
-func fcpxmlTicks(w io.Writer, doc *project.Document, strict bool) error {
+func fcpxmlTicks(w io.Writer, doc *project.Document, strict bool, collect mediaCollector) error {
 	if doc.SchemaVersion != "1.0" {
 		return fmt.Errorf("unsupported JSON schema version %q", doc.SchemaVersion)
 	}
@@ -135,6 +135,10 @@ func fcpxmlTicks(w io.Writer, doc *project.Document, strict bool) error {
 		}
 		accepted[c.ID] = true
 		ends[c.TrackIndex] = t.TimelineOut
+	}
+	if collect != nil {
+		collect(clips, accepted, media)
+		return nil
 	}
 	clipLanes := map[string]int{}
 	for _, c := range clips {

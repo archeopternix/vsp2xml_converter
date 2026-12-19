@@ -38,8 +38,31 @@ func node(name string, attrs ...string) xmlNode {
 // After encoding, clip export status is recorded in doc; warnings also appear in XML.
 // Documents with TimeScale use exact tick timing and explicit audio edits instead.
 func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
+	return fcpxml(w, doc, strict, nil)
+}
+
+// ReferencedMedia returns the assets in export order without constructing XML.
+func ReferencedMedia(doc project.Document) ([]project.Media, error) {
+	// Validation warnings belong to the eventual export.
+	doc.Warnings = slices.Clip(doc.Warnings)
+	var assets []project.Media
+	err := fcpxml(nil, &doc, false, func(clips []project.Clip, accepted map[string]bool, media map[string]project.Media) {
+		seen := make(map[string]bool)
+		for _, c := range clips {
+			if accepted[c.ID] && !seen[c.MediaID] {
+				seen[c.MediaID] = true
+				assets = append(assets, media[c.MediaID])
+			}
+		}
+	})
+	return assets, err
+}
+
+type mediaCollector func([]project.Clip, map[string]bool, map[string]project.Media)
+
+func fcpxml(w io.Writer, doc *project.Document, strict bool, collect mediaCollector) error {
 	if doc.TimeScale != 0 || doc.Source.Format == "prel" {
-		return fcpxmlTicks(w, doc, strict)
+		return fcpxmlTicks(w, doc, strict, collect)
 	}
 	fps := doc.Project.FrameRate
 	if doc.SchemaVersion != "1.0" {
@@ -150,6 +173,10 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 		}
 		accepted[c.ID] = true
 		ends[c.TrackIndex] = c.Frames.TimelineOut
+	}
+	if collect != nil {
+		collect(clips, accepted, media)
+		return nil
 	}
 	audioLane := -2
 	for _, index := range trackIndices {

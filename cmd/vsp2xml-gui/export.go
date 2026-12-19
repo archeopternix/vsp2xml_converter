@@ -32,16 +32,16 @@ func (w *wizard) confirm() {
 func (w *wizard) export(output string) {
 	var logPath string
 	var logErr error
+	var warnings int
 	w.work("Writing FCPXML...", func(ctx context.Context) error {
 		w.logger.Info("Export", "output", output, "addon", w.plan.Addon, "extension", w.plan.Extension)
-		for _, path := range w.plan.Missing {
-			w.logger.Warn("Unresolved media", "path", path)
-		}
-		data, err := w.plan.XML()
+		doc := w.plan.Apply(w.doc, w.logger)
+		data, err := app.Encode(&doc, true, false, "")
+		warnings = len(doc.Warnings)
 		if err == nil {
 			err = app.Write(w.input, output, data)
 		}
-		for _, warning := range w.doc.Warnings {
+		for _, warning := range doc.Warnings {
 			w.logger.Warn(warning.Message, "code", warning.Code)
 		}
 		if err != nil {
@@ -52,20 +52,22 @@ func (w *wizard) export(output string) {
 		logPath, logErr = saveLog(output, w.history.Bytes())
 		return err
 	}, func(err error) {
-		w.show(3)
 		message := "\nLog: " + logPath
 		if logErr != nil {
 			message = "\nCould not save log: " + logErr.Error()
 		}
 		if err != nil {
+			w.show(3)
 			w.ui.Alert("Export failed", err.Error()+message)
 			return
 		}
 		title := "Conversion successful"
-		if len(w.doc.Warnings) > 0 || len(w.plan.Missing) > 0 || logErr != nil {
+		if warnings > 0 || w.plan.Verified < w.plan.Count() || logErr != nil {
 			title = "Conversion completed with warnings"
 		}
-		w.ui.Alert(title, fmt.Sprintf("%s\n%d conversion warnings, %d missing files%s", output, len(w.doc.Warnings), len(w.plan.Missing), message))
+		w.result = fmt.Sprintf("%s\n%d conversion warnings\n%s%s", output, warnings, w.status(), message)
+		w.show(4)
+		w.ui.Alert(title, w.result)
 	})
 }
 
