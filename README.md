@@ -1,6 +1,6 @@
 # vsp2xml
 
-A small Go CLI for reading VideoStudio `.VSP` and Premiere Elements `.prel` projects and exporting generic JSON or FCPXML.
+Convert VideoStudio `.VSP` and Premiere Elements `.prel` projects to FCPXML for DaVinci Resolve with the desktop app or CLI. The CLI also exports generic JSON.
 
 ## Supported projects
 
@@ -53,9 +53,23 @@ In `2014 Halloween.VSP`, the 30-frame overlap becomes a cut at frame 568 after t
 
 ## Requirements
 
-- Go 1.27 or newer
+- Go 1.27.3 or newer
 
-## Usage
+## Desktop app (Windows)
+
+```powershell
+go build -ldflags "-H windowsgui" -o bin/vsp2xml-gui.exe ./cmd/vsp2xml-gui
+.\bin\vsp2xml-gui.exe
+```
+
+1. Open or drop a `.vsp`, `.prel` or `.json` project.
+2. Keep the project directory or choose another output directory and edit the FCPXML filename.
+3. Optionally enter a video filename addon and extension. For example, `_addon` and `mov` turn `test.avi` into `test_addon.mov`. Blank fields preserve the corresponding parts. Choose **Check files** to refresh the missing files list. **Locate** pins the exact selected filename, even after further edits, and tries its directory for missing files from the same source folder.
+4. Choose **Next**. If files are missing, choose **Go back** to locate them or **Continue anyway** to keep the current paths. These files may appear offline in Resolve. Select **Write FCPXML** to save. The app asks before replacing an existing file and logs unresolved paths beside the output or under the user cache in `vsp2xml/logs`.
+
+The app checks and changes only file URLs in `src` attributes inside FCPXML `<resources>`. Duplicate paths share one check and one missing-file prompt. **Next** and export reuse the results. Use **Check files** to refresh after moving files outside the app. Asset and clip names stay unchanged. The app does not transcode media or verify playback compatibility.
+
+## CLI usage
 
 ```bash
 go run ./cmd/vsp2xml ./internal/vsp/testdata/Test1.VSP -o Test1.json
@@ -85,7 +99,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy.ps1 -Destination 'C:\Tools\vsp2xml'
 ```
 
-The script requires Go 1.27 or newer and works from any working directory. Relative destinations are resolved from the current working directory. An existing `vsp2xml.exe` in the destination is replaced. Copy the executable to another Windows machine to run it without installing Go.
+The script requires Go 1.27.3 or newer and works from any working directory. Relative destinations are resolved from the current working directory. An existing `vsp2xml.exe` in the destination is replaced. Copy the executable to another Windows machine to run it without installing Go.
 
 ## Conversion options
 
@@ -107,7 +121,7 @@ The JSON keeps `originalPath` and adds `resolvedPath` when the file is found. Wh
 
 Output files are always written in the input file's directory, even when the current working directory differs. Directory components in an output path are ignored; only its filename is used. Without `-o`, JSON analysis is printed to stdout and no output file is created. Input may be `.VSP`, `.prel` or a previously exported `.json` document. Replacing the input itself, including through a hard link or symlink, is rejected:
 
-XML exports reference all media directly in the absolute output directory, using each media filename and extension. This overrides stored directories and `--media-dir` search results for XML references. Files are not moved, copied or checked for existence there. Original paths remain unchanged in JSON output. File URLs retain URL encoding, including `%20` for spaces.
+CLI XML exports reference all media directly in the absolute output directory, using each media filename and extension. This overrides stored directories and `--media-dir` search results for XML references. Files are not moved, copied or checked for existence there. Original paths remain unchanged in JSON output. File URLs retain URL encoding, including `%20` for spaces.
 
 ```bash
 bin/vsp2xml ./internal/vsp/testdata/Test3.VSP -o json       # writes ./internal/vsp/testdata/Test3.json
@@ -174,7 +188,7 @@ Warnings are printed on stderr; JSON stores them in `warnings`, and FCPXML inclu
 
 ## Planned enhanced-media replacement
 
-Enhanced-media replacement remains unimplemented. `--media-dir` only relocates the same filename; it does not select an enhanced `.mov`, inspect media, or verify compatibility. There are no `inspect`, `convert`, `export`, or `verify` subcommands, mapping-file options, preferred-extension options, FPS-verification options, or duration-tolerance options.
+Enhanced-media replacement is available in the GUI only. `--media-dir` only relocates the same filename; it does not select an enhanced `.mov`, inspect media, or verify compatibility. There are no `inspect`, `convert`, `export`, or `verify` subcommands, mapping-file options, preferred-extension options, FPS-verification options, or duration-tolerance options.
 
 The retained design goals for a future replacement feature are:
 

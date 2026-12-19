@@ -179,7 +179,7 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 		if path == "" {
 			path = m.OriginalPath
 		}
-		src, err := fileURL(path)
+		src, err := FileURL(path)
 		if err != nil {
 			return fmt.Errorf("media %s: %w", m.ID, err)
 		}
@@ -303,7 +303,8 @@ func FCPXML(w io.Writer, doc *project.Document, strict bool) error {
 	return nil
 }
 
-func fileURL(path string) (string, error) {
+// FileURL converts a media path to an absolute FCPXML file URL.
+func FileURL(path string) (string, error) {
 	if path == "" {
 		return "", fmt.Errorf("media path is empty")
 	}

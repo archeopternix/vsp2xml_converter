@@ -6,9 +6,9 @@
       "type": "go",
       "request": "launch",
       "mode": "debug",
-      "program": "${workspaceFolder}/cmd/vsp2xml",
+      "program": "${workspaceFolder}/cmd/vsp2xml-gui",
       "args": [
-        "C://VideoEdit/2008 Grazer Oma besucht uns im September/Zugeschnitten_Marco und Yasmin mit Oma September 2008/Marco und Yasmin mit Oma September 2008.prel",
+        "C://VideoEdit/2008 Kids Summertime/Zugeschnitten_Kids Summertime 2008/Kids Summertime 2008.prel",
         "-o",
         "FCPXML"
       ],

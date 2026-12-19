@@ -1,19 +1,14 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/archeopternix/vsp2xml/internal/export"
-	"github.com/archeopternix/vsp2xml/internal/prel"
-	"github.com/archeopternix/vsp2xml/internal/project"
+	"github.com/archeopternix/vsp2xml/internal/app"
 	"github.com/archeopternix/vsp2xml/internal/vsp"
 )
 
@@ -71,54 +66,15 @@ func run(args []string) error {
 	if output != "" && outputExt != ".json" && outputExt != ".xml" && outputExt != ".fcpxml" {
 		return fmt.Errorf("unsupported output extension %q; use .json, .xml or .fcpxml", outputExt)
 	}
-	var doc project.Document
-	var err error
-	switch strings.ToLower(filepath.Ext(input)) {
-	case ".vsp":
-		doc, err = vsp.ParseVersionedFile(input)
-	case ".prel":
-		doc, err = prel.ParseFile(context.Background(), input)
-	case ".json":
-		var data []byte
-		data, err = os.ReadFile(input)
-		if err == nil {
-			err = json.Unmarshal(data, &doc)
-		}
-	default:
-		return fmt.Errorf("unsupported input extension; use .VSP, .prel or .json")
-	}
+	doc, err := app.Load(context.Background(), input)
 	if err != nil {
 		return err
-	}
-	if doc.TimeScale == 0 {
-		doc.SeparateCameraAudio()
 	}
 	if err := vsp.ResolveMedia(&doc, *mediaDir); err != nil {
 		return err
 	}
-	// Complete validation and encoding before opening the output file.
-	var data bytes.Buffer
-	if outputExt == ".xml" || outputExt == ".fcpxml" {
-		mediaPath, pathErr := filepath.Abs(filepath.Dir(output))
-		if pathErr != nil {
-			return fmt.Errorf("resolve output directory: %w", pathErr)
-		}
-		for i := range doc.Media {
-			m := &doc.Media[i]
-			name := m.OriginalName
-			if name == "" {
-				name = m.OriginalPath
-			}
-			name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
-			if name == "." || name == string(filepath.Separator) {
-				return fmt.Errorf("media %q: filename is empty", m.ID)
-			}
-			m.ResolvedPath = filepath.Join(mediaPath, name)
-		}
-		err = export.FCPXML(&data, &doc, *strict)
-	} else {
-		err = export.JSON(&data, doc)
-	}
+
+	data, err := app.Encode(&doc, outputExt == ".xml" || outputExt == ".fcpxml", *strict, filepath.Dir(output))
 	for _, warning := range doc.Warnings {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", warning.Code, warning.Message)
 	}
@@ -126,27 +82,11 @@ func run(args []string) error {
 		return err
 	}
 	if output == "" {
-		_, err = io.Copy(os.Stdout, &data)
+		_, err = os.Stdout.Write(data)
 		return err
 	}
-	// Refuse to replace the input, including hard links and symlinks.
-	inputPath, err := filepath.Abs(input)
-	if err != nil {
-		return err
-	}
-	outputPath, err := filepath.Abs(output)
-	if err != nil {
-		return err
-	}
-	inputInfo, err := os.Stat(input)
-	if err != nil {
-		return err
-	}
-	outputInfo, statErr := os.Stat(output)
-	if inputPath == outputPath || statErr == nil && os.SameFile(inputInfo, outputInfo) {
-		return fmt.Errorf("output must differ from input")
-	}
-	return os.WriteFile(output, data.Bytes(), 0644)
+
+	return app.Write(input, output, data)
 }
 
 func usage() {

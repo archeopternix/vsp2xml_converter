@@ -259,7 +259,7 @@ func fcpxmlTicks(w io.Writer, doc *project.Document, strict bool) error {
 		if path == "" {
 			path = m.OriginalPath
 		}
-		src, err := fileURL(path)
+		src, err := FileURL(path)
 		if err != nil {
 			return fmt.Errorf("media %s: %w", m.ID, err)
 		}
