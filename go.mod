@@ -2,7 +2,7 @@ module github.com/archeopternix/vsp2xml
 
 go 1.27.3
 
-require github.com/archeopternix/goyui v0.0.0-20261209190255-43f749b69935
+require github.com/archeopternix/goyui v0.1.1
 
 require (
 	github.com/coregx/signals v0.1.1 // indirect
@@ -19,5 +19,3 @@ require (
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/text v0.41.0 // indirect
 )
-
-replace github.com/archeopternix/goyui => ../goyui
