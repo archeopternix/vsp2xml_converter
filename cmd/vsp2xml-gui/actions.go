@@ -1,51 +1,17 @@
 package main
 
-import (
-	"image"
-
-	yui "github.com/archeopternix/goyui"
-	"github.com/gogpu/ui/core/button"
-	"github.com/gogpu/ui/geometry"
-	"github.com/gogpu/ui/widget"
-)
-
-// Keep native button input, focus and keyboard handling across the whole tile.
-type iconPainter struct {
-	button.DefaultPainter
-	theme yui.AppearanceContext
-	icon  image.Image
-}
-
-func (iconPainter) ButtonHeight(button.Size) float32 { return 100 }
-
-func (p iconPainter) PaintButton(c widget.Canvas, s button.PaintState) {
-	t := p.theme.Snapshot()
-	b := s.Bounds
-	bg, fg := t.Surface, t.Text
-	if s.Hovered {
-		bg = t.Selection
-	}
-	if s.Pressed {
-		bg, fg = t.Accent, t.OnAccent
-	}
-	if s.Disabled {
-		fg = t.MutedText
-	}
-	c.DrawRoundRect(b, bg, 8)
-	if s.Focused {
-		c.StrokeRoundRect(b, t.FocusRing, 8, 2)
-	}
-	c.DrawImage(p.icon, geometry.Point{X: b.Min.X + (b.Width()-64)/2, Y: b.Min.Y + 5})
-	if s.Disabled {
-		c.DrawRoundRect(b, t.Surface.WithAlpha(.65), 8)
-	}
-	c.DrawText(s.Text, geometry.NewRect(b.Min.X, b.Min.Y+70, b.Width(), 24), 14, fg, true, widget.TextAlignCenter)
-}
+import yui "github.com/archeopternix/goyui"
 
 func (w *wizard) action(icon, label string, click func()) yui.Component {
-	return yui.NativeWithAppearance(func(theme yui.AppearanceContext) widget.Widget {
-		return button.New(button.Text(label), button.Disabled(click == nil), button.OnClick(click), button.PainterOpt(iconPainter{theme: theme, icon: w.icons[icon]})).MinWidth(144)
-	})
+	b := yui.Button(label).Icon(w.icons[icon]).Disabled(click == nil || w.busy).OnClick(click)
+	if icon == "open" {
+		return b.Secondary().Style(yui.ButtonStyle{Height: 48, MinWidth: 220, IconSize: 22, Gap: 10, LabelSize: 15, Bold: true})
+	}
+	b.Style(yui.ButtonStyle{Height: 72, MinWidth: 160, IconSize: 28, Above: true, Gap: 4, LabelSize: 15, Bold: true, BaselineInset: 16})
+	if icon == "next" || icon == "run" || icon == "exit" {
+		return b.Primary()
+	}
+	return b.Secondary()
 }
 
 func (w *wizard) bar() yui.Component {
@@ -66,7 +32,7 @@ func (w *wizard) bar() yui.Component {
 		center = w.action("settings", "Check files", w.check)
 		right = w.action("next", "Next", w.advance)
 	case 3:
-		center = w.action("run", "Write FCPXML", w.confirm)
+		right = w.action("run", "Write FCPXML", w.confirm)
 	case 4:
 		center = w.action("exit", "Exit", w.ui.Close)
 	}

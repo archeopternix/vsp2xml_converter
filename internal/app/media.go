@@ -89,6 +89,29 @@ func (p MediaPlan) Target(source string, video bool) string {
 // Count returns the number of unique media sources.
 func (p MediaPlan) Count() int { return len(p.refs) }
 
+// MediaRow describes one source and its effective destination.
+type MediaRow struct {
+	Source, Output    string
+	Verified, Missing bool
+}
+
+// Row previews the current filename rules without modifying verification or reading files.
+func (p MediaPlan) Row(index int, addon, ext string) MediaRow {
+	r := p.refs[index]
+	changed := p.Addon != addon || p.Extension != ext
+	p.Addon, p.Extension = addon, ext
+	row := MediaRow{Source: r.source, Output: p.Target(r.source, r.video)}
+	if !changed {
+		if index < p.Verified {
+			row.Output, row.Verified = r.target, true
+		}
+		if index == p.Verified && p.Missing != "" {
+			row.Output, row.Missing = p.Missing, true
+		}
+	}
+	return row
+}
+
 // Configure resets validation only when the filename rules change.
 func (p *MediaPlan) Configure(addon, ext string) error {
 	if strings.ContainsAny(addon+ext, `<>:"/\|?*`) || ext == "." {
@@ -112,6 +135,11 @@ func (p *MediaPlan) Locate(path string) {
 
 // Check resumes at the first unverified source and stops at the first miss.
 func (p *MediaPlan) Check(ctx context.Context, log *slog.Logger) error {
+	return p.CheckProgress(ctx, log, nil)
+}
+
+// CheckProgress reports each newly verified row on the checking goroutine.
+func (p *MediaPlan) CheckProgress(ctx context.Context, log *slog.Logger, report func(int, MediaRow) error) error {
 	for p.Verified < len(p.refs) {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -138,6 +166,11 @@ func (p *MediaPlan) Check(ctx context.Context, log *slog.Logger) error {
 		r.target = target
 		p.Missing = ""
 		p.Verified++
+		if report != nil {
+			if err := report(p.Verified, p.Row(p.Verified-1, p.Addon, p.Extension)); err != nil {
+				return fmt.Errorf("report media progress: %w", err)
+			}
+		}
 		log.Info("Resolved media", "source", r.source, "target", target)
 	}
 	return nil

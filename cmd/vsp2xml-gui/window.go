@@ -52,9 +52,9 @@ func run(ui *yui.App) error {
 		input.Set("")
 		w.open(path)
 	})()
-	return ui.RunWindow(yui.Window("VSP2XML   |   DaVinci Resolve").
-		Appearance(yui.AppearanceOptions{Profile: yui.System, Mode: yui.SystemMode, SystemAccent: true}).
-		Size(860, 640).OnClose(func() bool { return !w.busy }).Children(w.view()))
+	return ui.RunWindow(yui.Window("VSP2XML | DaVinci Resolve").
+		Appearance(appearance()).
+		Size(860, 720).MinSize(560, 480).OnClose(func() bool { return !w.busy }).Children(w.view()))
 }
 
 func (w *wizard) show(step int) {
@@ -62,15 +62,19 @@ func (w *wizard) show(step int) {
 	w.ui.ShowError("Display workflow", w.ui.SetContent(w.view()))
 }
 
-// The busy view owns no editable fields. Only the worker touches project data until Post.
 func (w *wizard) work(label string, fn func(context.Context) error, done func(error)) {
+	progress := yui.Row().Padding(32).Gap(12).Children(
+		yui.Indicator(28, yui.NewValue(0.0), true), yui.Text(label).Size(20).Bold())
+	w.runWorker(label, func() yui.Component { return progress }, fn, done)
+}
+
+// The worker owns project data until completion. Busy views render UI snapshots only.
+func (w *wizard) runWorker(label string, progress func() yui.Component, fn func(context.Context) error, done func(error)) {
 	if w.busy {
 		return
 	}
 	w.busy = true
-	progress := yui.Row().Padding(32).Gap(12).Children(
-		yui.Indicator(28, yui.NewValue(0.0), true), yui.Text(label).Size(20).Bold())
-	if err := w.ui.SetContent(progress); err != nil {
+	if err := w.ui.SetContent(progress()); err != nil {
 		w.busy = false
 		w.ui.ShowError(label, err)
 		return
@@ -119,70 +123,78 @@ func (w *wizard) open(path string) {
 	})
 }
 
+func appearance() yui.AppearanceOptions {
+	rgb := yui.RGB
+	pair := func(fg, bg uint32) yui.ColorPair { return yui.ColorPair{Foreground: rgb(fg), Background: rgb(bg)} }
+	return yui.AppearanceOptions{Profile: yui.System, Mode: yui.SystemMode, Styles: yui.StyleOverrides{
+		Metrics: yui.StyleMetrics{BodySize: 15, ProgressHeight: 8, ProgressRadius: 4, Field: yui.FieldStyle{Height: 40, Radius: 8, LabelSize: 14, BoldLabel: true}},
+		Light: yui.StyleColors{
+			Background: rgb(0xffffff), Text: rgb(0x1f2937), Muted: rgb(0x6b7280), Helper: rgb(0x526174), Border: rgb(0xe5e7eb), Focus: rgb(0x1d5fa8), FieldHover: rgb(0x9ca3af),
+			Tint: rgb(0xdceaf7), TintBorder: rgb(0x93c5fd), ProgressTrack: rgb(0xdceaf7),
+			Primary: pair(0xffffff, 0x1d5fa8), PrimaryHover: pair(0xffffff, 0x184f8c), PrimaryPressed: pair(0xffffff, 0x143f70),
+			Secondary: pair(0x1f2937, 0xf3f4f6), SecondaryHover: pair(0x1f2937, 0xe5e7eb), SecondaryPressed: pair(0x1f2937, 0xd1d5db), Disabled: pair(0x606b7a, 0xf9fafb),
+			Neutral: pair(0x1f2937, 0xf3f4f6), Success: pair(0x166534, 0xdcfce7), Warning: pair(0x92400e, 0xfef3c7), Error: pair(0x991b1b, 0xfee2e2),
+		},
+	}}
+}
+
 func (w *wizard) view() yui.Component {
-	var titles []yui.Component
-	for i, title := range []string{"Project", "Output", "Media", "Export"} {
-		t := yui.Text(fmt.Sprintf("%d   %s", i+1, title)).Size(16)
-		if i == min(w.step, 3) {
-			t.Bold()
-		}
-		titles = append(titles, t)
-	}
-	parts := []yui.Component{yui.Row().Gap(24).Children(titles...), yui.Separator()}
 	var body []yui.Component
 	switch w.step {
 	case 0:
-		space := func() yui.Component { return yui.Expanded(yui.Box(yui.BoxStyle{})) }
-		center := func(child yui.Component) yui.Component {
-			return yui.Row().Children(space(), child, space())
+		browse := func() {
+			if path := w.choose("Open project", ".vsp", ".prel", ".json"); path != "" {
+				w.open(path)
+			}
 		}
-		drop := yui.Box(yui.BoxStyle{Align: yui.Center, Surface: yui.AccentTint, Border: true, Radius: 10, Gap: 10},
-			space(), center(yui.Text("Drop a project file here").Size(22).Bold()), center(yui.Text("VideoStudio (.vsp), Premiere Elements (.prel) or JSON")),
-			center(w.action("open", "Open project", func() {
-				if path := w.choose("Open project", ".vsp", ".prel", ".json"); path != "" {
-					w.open(path)
-				}
-			})), space())
-		parts = append(parts, yui.Expanded(drop))
+		body = append(body, yui.Box(yui.BoxStyle{Align: yui.Center, Surface: yui.AccentTint, Dashed: true, BorderWidth: 2, Radius: 16, PaddingY: 34, Gap: 12},
+			yui.Icon(w.icons["open"], "", 64, false), yui.Text("Drop a project file here").Size(22).Bold(), yui.Text("VideoStudio (.vsp), Premiere Elements (.prel) or JSON").Size(13).Helper(),
+			w.action("open", "Browse...", browse)))
 		if w.input != "" {
-			parts = append(parts, yui.Box(yui.BoxStyle{Border: true, Radius: 8, PaddingX: 16, PaddingY: 12, Gap: 6},
-				yui.Text(w.input).Bold(), yui.Text(fmt.Sprintf("%d clips     %d media sources     %d warnings", len(w.doc.Clips), w.plan.Count(), len(w.doc.Warnings)))))
+			var review func()
+			warnings := fmt.Sprintf("%d warnings", len(w.doc.Warnings))
+			tone := yui.StatusNeutral
+			if len(w.doc.Warnings) > 0 {
+				review = w.review
+				warnings += " > Review"
+				tone = yui.StatusWarning
+			}
+			body = append(body, summary(yui.Text(w.input).Bold().MiddleEllipsis().OnActivate(browse), yui.Text("Project file (click to change)").Size(13).Muted(),
+				chips(yui.StatusChip(fmt.Sprintf("%d clips", len(w.doc.Clips)), yui.StatusNeutral, nil), yui.StatusChip(fmt.Sprintf("%d media sources", w.plan.Count()), yui.StatusNeutral, nil), yui.StatusChip(warnings, tone, review))))
 		}
 	case 1:
-		body = []yui.Component{yui.Text("Choose the output location").Size(24).Bold(),
-			yui.BoundLabel(w.dir), yui.DirectoryPicker(w.ui, "Choose another directory...", w.dir).Button(),
-			yui.TextField("Output filename").Bind(w.name)}
+		picker := yui.DirectoryPicker(w.ui, "Choose another directory...", w.dir)
+		body = []yui.Component{yui.TextFunc(w.dir.Get, yui.Observe(w.dir)).MiddleEllipsis(), w.action("open", "Choose another directory...", func() { w.ui.ShowError("Output directory", picker.Choose()) }), yui.TextField("Output filename").Bind(w.name)}
 	case 2:
-		body = []yui.Component{yui.Text("Adjust video filenames").Size(24).Bold(),
-			yui.TextField("Filename addon").Bind(w.addon).Placeholder("_enhanced"),
-			yui.TextField("New extension").Bind(w.ext).Placeholder(".mov"),
-			yui.TextFunc(func() string {
-				p := app.MediaPlan{Addon: w.addon.Get(), Extension: w.ext.Get()}
-				return "Example:   test.avi   →   " + p.Target("test.avi", true)
-			}, yui.Observe(w.addon), yui.Observe(w.ext)), yui.Separator(),
-			yui.TextFunc(func() string {
-				if w.changed() {
-					return "Settings changed. Check files to validate the new paths."
-				}
-				return w.status()
-			}, yui.Observe(w.addon), yui.Observe(w.ext)),
-			yui.ProgressBar(yui.NewValue(float64(w.plan.Verified) / float64(max(1, w.plan.Count()))))}
-		if w.plan.Missing != "" {
-			body = append(body, yui.Text("File not found").Bold(), yui.Text(w.plan.Missing), yui.Button("Locate...").OnClick(w.locate))
-		}
+		return w.mediaView(nil)
 	case 3:
-		body = []yui.Component{yui.Text("Ready to export").Size(24).Bold(), yui.Text(w.input), yui.Text("Save as").Bold(), yui.Text(w.output()), yui.Text(w.status())}
+		body = []yui.Component{summary(yui.Text("Project").Bold(), yui.Text(w.input).MiddleEllipsis(), yui.Text("Save as").Bold(), yui.Text(w.output()).MiddleEllipsis(), w.snapshot().counts())}
 		if w.plan.Verified < w.plan.Count() {
 			body = append(body, yui.Text("Unverified files may appear offline in Resolve."))
 		}
 	case 4:
-		body = []yui.Component{yui.Text("Conversion complete").Size(24).Bold(), yui.Text(w.result)}
+		body = []yui.Component{yui.Text(w.result)}
 	}
-	if len(body) > 0 {
-		parts = append(parts, yui.Expanded(yui.Scroll().Gap(14).Children(body...)))
+	return w.page(body...)
+}
+
+func summary(children ...yui.Component) yui.Component {
+	return yui.Box(yui.BoxStyle{Border: true, Radius: 8, PaddingX: 16, PaddingY: 12, Gap: 8, Align: yui.Stretch}, children...)
+}
+
+func (w *wizard) page(body ...yui.Component) yui.Component {
+	titles := []string{"Step 1 of 4: Select project", "Step 2 of 4: Choose the output location", "Step 3 of 4: Adjust video filenames", "Step 4 of 4: Ready to export", "Conversion complete"}
+	header := yui.Stepper([]string{"Project", "Output", "Media", "Export"}, yui.NewValue(min(w.step, 3)))
+	middle := yui.Scroll().Gap(12).Children(append([]yui.Component{yui.Text(titles[w.step]).Size(24).Bold()}, body...)...)
+	return yui.Column().Align(yui.Stretch).Padding(16).Gap(12).Children(header, yui.Separator(), yui.Expanded(middle), yui.Separator(), w.bar())
+}
+
+func (w *wizard) review() {
+	var lines []yui.Component
+	for _, d := range w.doc.Warnings {
+		lines = append(lines, yui.Text(d.Code).Bold(), yui.Text(d.Message).MiddleEllipsis())
 	}
-	parts = append(parts, yui.Separator(), w.bar())
-	return yui.Column().Align(yui.Stretch).Padding(20).Gap(12).Children(parts...)
+	w.ui.ShowError("Review warnings", w.ui.ShowDialogWithOptions("Project warnings", yui.Box(yui.BoxStyle{Height: 260, Align: yui.Stretch}, yui.Scroll().Gap(8).Children(lines...)), yui.DialogOptions{Scrollable: true}, nil, yui.DialogAction{Label: "Close", Default: true}))
 }
 
 func (w *wizard) status() string {
@@ -254,7 +266,23 @@ func (w *wizard) check() {
 		return
 	}
 	w.confirmed = false
-	w.work("Checking media files...", func(ctx context.Context) error { return w.plan.Check(ctx, w.logger) }, func(err error) {
+	initial := w.snapshot()
+	region := yui.NewRegion(w.verification(initial, true))
+	w.runWorker("Checking media files...", func() yui.Component { return w.mediaView(region) }, func(ctx context.Context) error {
+		progress := initial
+		progress.missing = 0
+		return w.plan.CheckProgress(ctx, w.logger, func(n int, row app.MediaRow) error {
+			previous := progress.verified
+			progress.verified = n
+			if n <= len(progress.rows) {
+				progress.rows[n-1] = row
+			} else if n*100/progress.total == previous*100/progress.total {
+				return nil
+			}
+			snapshot := progress
+			return w.ui.Post(ctx, func() { w.ui.ShowError("Media progress", region.Replace(w.verification(snapshot, true))) })
+		})
+	}, func(err error) {
 		if err != nil {
 			w.show(2)
 			w.ui.ShowError("Check media", err)

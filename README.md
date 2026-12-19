@@ -57,14 +57,16 @@ In `2014 Halloween.VSP`, the 30-frame overlap becomes a cut at frame 568 after t
 
 ## Desktop app (Windows)
 
+This checkout uses the sibling `../goyui` module for the updated desktop controls.
+
 ```powershell
 go build -ldflags "-H windowsgui" -o bin/vsp2xml-gui.exe ./cmd/vsp2xml-gui
 .\bin\vsp2xml-gui.exe
 ```
 
-1. Open or drop a `.vsp`, `.prel` or `.json` project.
+1. Browse for or drop a `.vsp`, `.prel` or `.json` project. Select **Review** to inspect project warnings.
 2. Keep the project directory or choose another output directory and edit the FCPXML filename.
-3. Optionally enter a video filename addon and extension. For example, `_addon` and `mov` turn `test.avi` into `test_addon.mov`. Choose **Check files** to verify paths in export order. At the first missing file, choose its replacement or cancel and use **Locate** later. The app keeps the exact selection, tries its directory for missing siblings and resumes checking. File dialogs start in the selected output directory.
+3. Optionally enter a video filename suffix and extension. The preview shows the first three paths. Use **Show all** for the full list. For example, `_addon` and `mov` turn `test.avi` into `test_addon.mov`. Choose **Check files** to verify paths in export order. At the first missing file, choose its replacement or cancel and use **Locate** later. The app keeps the exact selection, tries its directory for missing siblings and resumes checking. File dialogs start in the selected output directory.
 4. When all files are verified, the app advances to Export automatically. To skip remaining checks, choose **Next** and **Continue anyway**. Unverified paths may appear offline in Resolve.
 5. Select **Write FCPXML** to generate the file. The app asks before replacing an existing file and logs unverified paths beside the output or under the user cache in `vsp2xml/logs`. Choose **Exit** after a successful export.
 
