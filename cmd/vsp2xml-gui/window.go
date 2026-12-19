@@ -52,6 +52,9 @@ func run(ui *yui.App) error {
 		input.Set("")
 		w.open(path)
 	})()
+	if err := ui.Post(context.Background(), setWindowIcon); err != nil {
+		return fmt.Errorf("queue window icon: %w", err)
+	}
 	return ui.RunWindow(yui.Window("VSP2XML | DaVinci Resolve").
 		Appearance(appearance()).
 		Size(860, 720).MinSize(560, 480).OnClose(func() bool { return !w.busy }).Children(w.view()))
