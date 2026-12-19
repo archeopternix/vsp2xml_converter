@@ -128,7 +128,7 @@ The Windows AMD64 icon resource is included. After changing [the logo](img/vsp2x
 | `internal/project/` | Shared project model and timing |
 | `internal/export/` | FCPXML and JSON writers |
 | `img/` | Application logo, toolbar icons and screenshots |
-| `docs/` | Format and design notes |
+| `docs/` | [Application internals and test coverage](docs/Application.md) and [VSP binary format](docs/VSP_Documentation.md) |
 
 ## CLI usage
 
