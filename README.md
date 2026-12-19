@@ -104,6 +104,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy.ps1 -Destination 'C
 
 The script requires Go 1.27.3 or newer and works from any working directory. Relative destinations are resolved from the current working directory. An existing `vsp2xml.exe` in the destination is replaced. Copy the executable to another Windows machine to run it without installing Go.
 
+## GitHub releases
+
+Push a version tag in the form `vX.Y.Z` from the commit you want to release.
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The [Go release workflow](https://github.com/archeopternix/go-build-workflows) runs `go vet` and the existing tests, then builds the Windows AMD64 CLI and publishes a GitHub Release with a ZIP containing `vsp2xml.exe` and a separate SHA-256 `checksums.txt` file.
+
 ## Conversion options
 
 Without `-o`, inspect the input and print JSON to stdout:

@@ -1,0 +1,16 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  release:
+    permissions:
+      contents: write
+    uses: archeopternix/go-build-workflows/.github/workflows/go-release.yml@v1
+    with:
+      main-package: ./cmd/vsp2xml-gui
+      binary-name: vsp2xmlgui
+      targets: windows/amd64
+      ldflags: "-s -w"
