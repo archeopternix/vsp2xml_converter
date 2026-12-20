@@ -6,6 +6,15 @@ Both interfaces use the same conversion pipeline. A format-specific parser reads
 
 The converter writes edit decisions and media references. It leaves the original project and media untouched during conversion and does no transcoding.
 
+## Windows downloads
+
+Download and extract the Windows AMD64 ZIP you need from [GitHub Releases](https://github.com/archeopternix/vsp2xml_converter/releases).
+
+- `vsp2xml-gui_<tag>_windows_amd64.zip` contains the desktop app (`vsp2xml-gui.exe`).
+- `vsp2xml_<tag>_windows_amd64.zip` contains the command-line tool (`vsp2xml.exe`). Run `.\vsp2xml.exe version` to see the release tag.
+
+Each release includes `checksums.txt` with SHA-256 hashes for both archives.
+
 ## Graphical user interface (GUI)
 
 Launch `vsp2xml-gui.exe` and follow the four steps below. See [Requirements and dependencies](#requirements-and-dependencies) to build the app.

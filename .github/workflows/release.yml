@@ -8,9 +8,12 @@ jobs:
   release:
     permissions:
       contents: write
-    uses: archeopternix/go-build-workflows/.github/workflows/go-release.yml@v1
+    uses: archeopternix/go-build-workflows/.github/workflows/go-release.yml@6a0af0775d88a2efe1987d2d96d4a857033d65ad
     with:
       main-package: ./cmd/vsp2xml-gui
-      binary-name: vsp2xmlgui
+      binary-name: vsp2xml-gui
       targets: windows/amd64
-      ldflags: "-s -w -H windowsgui"
+      ldflags: "-s -w"
+      windows-gui: true
+      second-main-package: ./cmd/vsp2xml
+      second-binary-name: vsp2xml
